@@ -4,7 +4,7 @@
 
 I keep a Writing profile in VS Code for Markdown and documentation, and a Default profile that's fully decked out for PowerShell. Before Personas, whenever I found an extension I wanted in both, I'd switch profiles just to see where I'd already installed it. Wouldn't it be easier if I could see them side by side?
 
-That's why I built Personas! It started as a way to manage extensions across VS Code profiles. Now it also helps me find my PowerShell profile scripts and see which Git name and email I'm about to commit with. [Install Personas from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SamErde.personas) if you'd like to play along.
+That's why I built Personas! It started as a way to manage extensions across VS Code profiles. Now it also helps me find my PowerShell profile scripts and check the Git name and email configured for the repo I'm working in. [Install Personas from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SamErde.personas) if you'd like to play along.
 
 <p>
   <a href="images/overview.png"><img src="images/overview.png" alt="The Personas sidebar beside the Extension Matrix in a dark theme" width="49%" /></a>
@@ -62,9 +62,9 @@ I keep my work clones under `~/Code/Work/` and use Git's `includeIf` to give the
     email = you@work.example
 ```
 
-The **Git Configuration** view shows the `user.name` and `user.email` Git would use for the current repo and where each value came from. It also shows how the system, global, local, and worktree files fit together, including which `include` and `includeIf` files apply.
+The **Git Configuration** view shows the configured `user.name` and `user.email` for the current repo and where each value came from. A commit can still take its identity from environment variables like `GIT_AUTHOR_EMAIL`, which are outside this view. The sidebar also shows how the system, global, local, and worktree files fit together, including which `include` and `includeIf` files apply.
 
-![The Git Configuration view showing the effective user name and email, their source files, and an applied conditional include](images/sidebar-git-configuration.png)
+![The Git Configuration view showing the configured user name and email, their source files, and an applied conditional include](images/sidebar-git-configuration.png)
 
 For the whole picture, **Show Effective Git Configuration** opens a read-only view of the values Git sees. You can open any of the source files in the editor when you want to make a change yourself. Saving and applying named Git identities is on the [Personas roadmap](https://github.com/SamErde/Personas/blob/main/docs/roadmap.md).
 
