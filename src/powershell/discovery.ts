@@ -14,9 +14,9 @@ export function userProfileDirectory(
   return base && path.posix.isAbsolute(base) ? path.posix.join(base, 'powershell') : undefined;
 }
 
-export function runFile(executable: string, args: string[]): Promise<Buffer> {
+export function runFile(executable: string, args: string[], env?: NodeJS.ProcessEnv): Promise<Buffer> {
   return new Promise((resolve, reject) => execFile(executable, args, {
-    timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, encoding: 'buffer',
+    timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, encoding: 'buffer', env,
   }, (error, stdout) => error ? reject(error) : resolve(stdout)));
 }
 
@@ -159,7 +159,7 @@ const probePathDialects = [
   {isAbsolute:path.posix.isAbsolute, dirname:path.posix.dirname, questionMarkAllowed:true},
   {isAbsolute:fullyQualifiedWindowsPath, dirname:path.win32.dirname, questionMarkAllowed:false},
 ] as const;
-export async function probeInstallation(installation: Installation, edition: Edition, run = runFile): Promise<{ home: string; userDirectory: string }> {
+export async function probeInstallation(installation: Installation, edition: Edition, run = runFile): Promise<{ home: string; userDirectory: string; userProfilePath: string }> {
   const command = '[string]$PSHOME; [string]$PROFILE.CurrentUserAllHosts; [string]$PSVersionTable.PSVersion.Major; [string]$PSVersionTable.PSVersion.PreReleaseLabel';
   const bytes = await run(installation.executable, [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'XML', '-Command', command,
@@ -177,7 +177,7 @@ export async function probeInstallation(installation: Installation, edition: Edi
   ].every(Boolean)) {
     throw new Error('PowerShell returned unsupported or unresolved profile paths');
   }
-  return { home, userDirectory: dialect.dirname(user) };
+  return { home, userDirectory: dialect.dirname(user), userProfilePath: user };
 }
 
 const maxProbeOutput = 64 * 1024;

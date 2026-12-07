@@ -41,7 +41,7 @@ it('reads a fixed CLM-safe CLIXML response without changing the output encoding'
   expect(seenArgs.slice(0,-1)).toEqual(['-NoLogo','-NoProfile','-NonInteractive','-OutputFormat','XML','-Command']);
   expect(seenArgs.at(-1)).toBe('[string]$PSHOME; [string]$PROFILE.CurrentUserAllHosts; [string]$PSVersionTable.PSVersion.Major; [string]$PSVersionTable.PSVersion.PreReleaseLabel');
   expect(seenArgs.at(-1)).not.toMatch(/ConvertTo-Json|pscustomobject|OutputEncoding|UTF8Encoding/);
-  expect(result).toEqual({home:'/应用/_x0041_',userDirectory:'/用户/李 & José/PowerShell'});
+  expect(result).toEqual({home:'/应用/_x0041_',userDirectory:'/用户/李 & José/PowerShell',userProfilePath:'/用户/李 & José/PowerShell/profile.ps1'});
   await expect(probeInstallation({id:'test',executable:'/test/pwsh'},'PowerShell 7',async()=>
     probeXml(['/home','/user/José/profile.ps1','7',''],'latin1'))).rejects.toThrow();
   const windows={id:'test',executable:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'};
@@ -55,11 +55,11 @@ it('reads a fixed CLM-safe CLIXML response without changing the output encoding'
     probeXml(['\\\\server','\\\\server\\profile.ps1','5','']))).rejects.toThrow('unsupported or unresolved');
   await expect(probeInstallation(windows,'Windows PowerShell',async()=>
     probeXml(['C:\\WindowsPowerShell','C:\\Users\\Lee\\profile.ps1','5','']))).resolves.toEqual({
-      home:'C:\\WindowsPowerShell',userDirectory:'C:\\Users\\Lee',
+      home:'C:\\WindowsPowerShell',userDirectory:'C:\\Users\\Lee',userProfilePath:'C:\\Users\\Lee\\profile.ps1',
     });
   await expect(probeInstallation(windows,'Windows PowerShell',async()=>
     probeXml(['\\\\server\\share\\WindowsPowerShell','\\\\server\\share\\Lee\\profile.ps1','5','']))).resolves.toEqual({
-      home:'\\\\server\\share\\WindowsPowerShell',userDirectory:'\\\\server\\share\\Lee',
+      home:'\\\\server\\share\\WindowsPowerShell',userDirectory:'\\\\server\\share\\Lee',userProfilePath:'\\\\server\\share\\Lee\\profile.ps1',
     });
 });
 
@@ -100,7 +100,7 @@ it('accepts only the matching PowerShell 7 channel from the runtime probe',async
   const stable={id:'stable',executable:'/opt/microsoft/powershell/7/pwsh'};
   const result=(label:string)=>probeXml(['/opt/microsoft/powershell/7-preview','/home/me/.config/powershell/profile.ps1','7',label]);
   await expect(probeInstallation(preview,'PowerShell 7',async()=>result('preview.1'))).resolves.toEqual({
-    home:'/opt/microsoft/powershell/7-preview',userDirectory:'/home/me/.config/powershell',
+    home:'/opt/microsoft/powershell/7-preview',userDirectory:'/home/me/.config/powershell',userProfilePath:'/home/me/.config/powershell/profile.ps1',
   });
   await expect(probeInstallation(preview,'PowerShell 7',async()=>result(''))).rejects.toThrow('unsupported');
   await expect(probeInstallation(stable,'PowerShell 7',async()=>result('preview.1'))).rejects.toThrow('unsupported');
