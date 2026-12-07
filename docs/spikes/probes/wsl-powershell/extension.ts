@@ -7,6 +7,9 @@ import { discoverPowerShell, probeInstallation, userProfileDirectory } from '../
 import { buildProfileLocations } from '../../../../src/powershell/profiles';
 import type { Installation, ProfileLocation } from '../../../../src/powershell/profiles';
 
+// Linux O_PATH is not named by node:fs; this probe runs only in a verified WSL 2 Linux host.
+const O_PATH = 0o10000000;
+
 function safeLinuxPath(value: string): boolean {
   return path.posix.isAbsolute(value) && !value.includes('\\')
     && !value.startsWith('/mnt/') && !value.startsWith('/run/desktop/mnt/host/');
@@ -26,35 +29,35 @@ async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promi
 
 async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: number): Promise<{path: string; scope: string; host: string; state: string}> {
   if (!location.path) throw new Error('Unresolved profile row');
-  let stat: Awaited<ReturnType<typeof fs.lstat>>;
+  const row = {path:location.path,scope:location.scope,host:location.host};
+  let metadata: Awaited<ReturnType<typeof fs.open>>;
   try {
-    // The parent is checked before this call; lstat does not follow the final link.
+    // A metadata-only descriptor cannot read a FIFO, device node, or other mounted file.
     // eslint-disable-next-line security/detect-non-literal-fs-filename
-    stat = await fs.lstat(location.path);
+    metadata = await fs.open(location.path, O_PATH | fsConstants.O_NOFOLLOW);
   } catch (error) {
-    return {path:location.path,scope:location.scope,host:location.host,
-      state:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'inaccessible'};
+    return {...row,state:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'inaccessible'};
   }
-  if (stat.dev !== rootDevice) throw new Error('Profile file is on a non-distribution filesystem');
-  if (stat.isFile()) {
+  try {
+    const inspected = await metadata.stat();
+    if (inspected.dev !== rootDevice) throw new Error('Profile file is on a non-distribution filesystem');
+    if (inspected.isSymbolicLink()) return {...row,state:'link-rejected'};
+    if (!inspected.isFile()) return {...row,state:'inaccessible'};
     try {
-      // Open without following the final link; a readable file can be selected for the open proof.
-      // eslint-disable-next-line security/detect-non-literal-fs-filename
-      const handle = await fs.open(location.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+      // /proc/self/fd keeps the checked inode pinned while read access is tested.
+      const readable = await fs.open(`/proc/self/fd/${metadata.fd}`, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
       try {
-        const opened = await handle.stat();
-        if (opened.dev !== stat.dev || opened.ino !== stat.ino || !opened.isFile()) {
-          return {path:location.path,scope:location.scope,host:location.host,state:'inaccessible'};
-        }
+        const opened = await readable.stat();
+        return {...row,state:opened.dev === inspected.dev && opened.ino === inspected.ino ? 'existing' : 'inaccessible'};
       } finally {
-        await handle.close();
+        await readable.close();
       }
     } catch {
-      return {path:location.path,scope:location.scope,host:location.host,state:'inaccessible'};
+      return {...row,state:'inaccessible'};
     }
+  } finally {
+    await metadata.close();
   }
-  return {path:location.path,scope:location.scope,host:location.host,
-    state:stat.isSymbolicLink() ? 'link-rejected' : stat.isFile() ? 'existing' : 'inaccessible'};
 }
 
 function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<string>): void {
