@@ -25,6 +25,7 @@ If you keep separate setups for work, clients, open source, or teaching, each on
 - Every profile, with how many extensions are installed in it directly and how many are applied to all profiles. A ✎ button opens a profile's raw extension list.
 - A **Current workspace** card summarizes the extension status of the open folder or workspace.
 - Profiles appear in the same order everywhere: Default, then VS Code's Agents window profile, then the rest by name.
+- Create, rename, and delete VS Code profiles in VS Code's built-in Profiles editor.
 
 ### PowerShell Profiles
 

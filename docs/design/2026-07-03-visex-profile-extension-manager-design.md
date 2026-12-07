@@ -18,6 +18,9 @@
 > old extension versions) are tracked in [#164](https://github.com/SamErde/Personas/issues/164).
 > Extension sets, baselines, synchronization between profiles, and the Differences view were
 > later closed as not planned in [#165](https://github.com/SamErde/Personas/issues/165).
+> Creating, deleting, and renaming VS Code profiles from Personas was later dropped from the
+> backlog in [#164](https://github.com/SamErde/Personas/issues/164); VS Code's Profiles editor
+> owns those actions.
 
 ## Purpose
 
