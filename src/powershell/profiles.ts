@@ -6,7 +6,7 @@ export interface PowerShellPreferences {
 }
 
 export type Edition = 'PowerShell 7' | 'Windows PowerShell';
-export interface Installation { id: string; executable: string; home?: string; readOnly?: boolean }
+export interface Installation { id: string; executable: string; home?: string; readOnly?: boolean; channel?: 'Preview' }
 export interface EditionInfo {
   edition: Edition;
   userDirectory?: string;

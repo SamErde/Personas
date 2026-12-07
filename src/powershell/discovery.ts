@@ -64,19 +64,24 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
   };
   const platform = process.platform;
   const home = platform === 'win32' ? os.homedir() : process.env.HOME || '';
-  const candidates: { edition: Edition; executable: string }[] = [];
-  const add = (executable: string, edition: Edition = 'PowerShell 7') => candidates.push({ edition, executable });
+  const candidates: { edition: Edition; executable: string; channel?: 'Preview' }[] = [];
+  const add = (executable: string, edition: Edition = 'PowerShell 7', channel?: 'Preview') =>
+    candidates.push({ edition, executable, channel });
   if (platform === 'win32') {
     for (const base of new Set([process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((v): v is string => !!v))) {
       const directory = path.join(base, 'PowerShell');
       const children = await io.readdir(directory).catch(error => {reportDiscoveryError(directory, error, errorsFor('PowerShell 7')); return [];});
       for (const child of children.filter(c => /^7(?:\.\d+)*$/.test(c))) add(path.join(directory, child, 'pwsh.exe'));
     }
+    if (process.env.ProgramFiles) add(path.join(process.env.ProgramFiles, 'PowerShell', '7-preview', 'pwsh.exe'), 'PowerShell 7', 'Preview');
     if (includeWindowsPowerShell && process.env.SystemRoot) {
       for (const system of ['System32', 'SysWOW64']) add(
         path.join(process.env.SystemRoot, system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), 'Windows PowerShell');
     }
-    if (process.env.LOCALAPPDATA) add(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'pwsh.exe'));
+    if (process.env.LOCALAPPDATA) {
+      add(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'pwsh.exe'));
+      add(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'pwsh-preview.exe'), 'PowerShell 7', 'Preview');
+    }
     if (home) add(path.join(home, '.dotnet', 'tools', 'pwsh.exe'));
   } else {
     for (const executable of [
@@ -86,6 +91,8 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
       '/snap/powershell/current/opt/powershell/pwsh',
       ...(home ? [path.join(home, '.dotnet', 'tools', 'pwsh')] : []),
     ]) add(executable);
+    if (platform === 'darwin') add('/usr/local/bin/pwsh-preview', 'PowerShell 7', 'Preview');
+    if (platform === 'linux') add('/usr/bin/pwsh-preview', 'PowerShell 7', 'Preview');
   }
   const found = new Map<Edition, Installation[]>();
   for (const candidate of candidates) {
@@ -93,17 +100,22 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
     const located = await locate(candidate.executable, platform, io, errors);
     if (!located) continue;
     const actual = await io.realpath(located).catch(() => located);
-    // Preview links must not accidentally bring Preview into the initial scope.
-    if (isPreviewInstallation(actual)) continue;
+    // A stable launcher pointing at Preview must not register it as stable. A Preview
+    // launcher pointing at a known stable root must not register it as Preview.
+    const previewRoot = isPreviewInstallation(actual);
+    if (candidate.channel === 'Preview' ? isStablePowerShell7Installation(actual) : previewRoot) continue;
+    const unresolvedPreview = candidate.channel === 'Preview' && !previewRoot;
     const directory = path.dirname(actual);
     // The assembly check tells a real PowerShell 7 home from a shim. Windows PowerShell keeps that
     // assembly in the GAC, and its system executables always sit in their own $PSHOME.
-    const psHome = candidate.edition === 'Windows PowerShell'
-      || await exists(path.join(directory, 'System.Management.Automation.dll'), io, errors) ? directory : undefined;
+    const psHome = !unresolvedPreview && (candidate.edition === 'Windows PowerShell'
+      || await exists(path.join(directory, 'System.Management.Automation.dll'), io, errors)) ? directory : undefined;
     const installation: Installation = {
       // An alias stays the launcher: its target sits in a versioned package folder that every update replaces.
-      id: psHome ?? actual, executable: located === candidate.executable ? actual : candidate.executable, home: psHome,
+      id: psHome ?? (unresolvedPreview ? candidate.executable : actual),
+      executable: unresolvedPreview || located !== candidate.executable ? candidate.executable : actual, home: psHome,
       readOnly: /[\\/]WindowsApps[\\/]/i.test(actual),
+      ...(candidate.channel ? {channel: candidate.channel} : {}),
     };
     const installs = found.get(candidate.edition) ?? [];
     if (!installs.some(i => i.id.toLowerCase() === installation.id.toLowerCase() && platform === 'win32' || i.id === installation.id)) installs.push(installation);
@@ -153,7 +165,7 @@ export async function probeInstallation(installation: Installation, edition: Edi
     !home.includes('\0'), !user.includes('\0'),
     [dialect.questionMarkAllowed,!home.includes('?')].some(Boolean),
     [dialect.questionMarkAllowed,!user.includes('?')].some(Boolean),
-    major === expectedMajor[edition], !preview,
+    major === expectedMajor[edition], installation.channel === 'Preview' ? !!preview : !preview,
   ].every(Boolean)) {
     throw new Error('PowerShell returned unsupported or unresolved profile paths');
   }
@@ -214,5 +226,11 @@ export function isPreviewInstallation(executable: string): boolean {
   return /(?:^|\/)powershell\/7(?:\.\d+)*(?:-preview[^/]*)\//i.test(normalized)
     || /(?:^|\/)Caskroom\/powershell-preview\//i.test(normalized)
     || /(?:^|\/)\.store\/powershell\/7\.\d+\.\d+-preview[^/]*\//i.test(normalized)
-    || /(?:^|\/)WindowsApps\/Microsoft\.PowerShellPreview_/i.test(normalized);
+    || /(?:^|\/)WindowsApps\/Microsoft\.PowerShell\.?Preview_/i.test(normalized);
+}
+
+function isStablePowerShell7Installation(executable: string): boolean {
+  const normalized = executable.replace(/\\/g, '/');
+  return /(?:^|\/)powershell\/7(?:\.\d+)*\//i.test(normalized)
+    || /(?:^|\/)WindowsApps\/Microsoft\.PowerShell_/i.test(normalized);
 }
