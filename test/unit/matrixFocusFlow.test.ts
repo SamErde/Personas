@@ -235,3 +235,66 @@ describe('experimental apply-to-all-profiles action', () => {
     expect(card().querySelector('[data-action="apply-all-guide"]')?.textContent).toBe('Apply to all profiles…');
   });
 });
+
+describe('Remove from every profile availability', () => {
+  const removeButton = () => card().querySelector<HTMLButtonElement>('[data-action="remove-from-every-profile"]');
+  const installButton = () => card().querySelector<HTMLButtonElement>('[data-action="install-in-every-profile"]');
+
+  it('does not offer Remove for an orphan with no direct owners, while keeping Install', () => {
+    sendInventory({
+      ...inv,
+      extensions: [
+        ...inv.extensions,
+        { id: 'pub.orphan', displayName: 'Orphan', versions: [
+          { version: '1.0.0', folderName: 'pub.orphan-1.0.0', fsPath: '/x/pub.orphan-1.0.0' },
+        ], applyToAllProfiles: false, installedIn: [], orphaned: true },
+      ],
+    });
+    nameOf('Orphan').focus();
+
+    expect(removeButton()).toBeNull();
+    expect(installButton()?.disabled).toBe(false);
+  });
+
+  it('offers Remove when a direct install is actionable', () => {
+    nameOf('Beta').focus();
+
+    expect(removeButton()?.disabled).toBe(false);
+  });
+
+  it('does not offer Remove when the only direct owner is disabled by a warning', () => {
+    sendInventory({
+      ...inv,
+      warnings: [{ file: 'profiles/aaa/extensions.json', message: 'bad', affectedProfileIds: ['aaa'] }],
+    });
+    nameOf('Beta').focus();
+
+    expect(removeButton()).toBeNull();
+    expect(installButton()).not.toBeNull();
+  });
+
+  it('still offers Remove when another direct owner remains actionable', () => {
+    sendInventory({
+      ...inv,
+      extensions: inv.extensions.map((e) => e.id === 'pub.b' ? { ...e, installedIn: ['default', 'aaa'] } : e),
+      warnings: [{ file: 'profiles/aaa/extensions.json', message: 'bad', affectedProfileIds: ['aaa'] }],
+    });
+    nameOf('Beta').focus();
+
+    expect(removeButton()?.disabled).toBe(false);
+  });
+
+  it('retains focus in the card when a refresh removes a focused Remove action', () => {
+    nameOf('Beta').focus();
+    removeButton()!.focus();
+
+    sendInventory({
+      ...inv,
+      extensions: inv.extensions.map((e) => e.id === 'pub.b' ? { ...e, installedIn: [], orphaned: true } : e),
+    });
+
+    expect(removeButton()).toBeNull();
+    expect(installButton()).not.toBeNull();
+    expect(document.activeElement).toBe(card());
+  });
+});
