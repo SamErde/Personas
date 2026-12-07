@@ -24,7 +24,8 @@ A Git persona is a saved, named Git identity that you can apply to the right rep
 ## PowerShell Profiles ([#163](https://github.com/SamErde/Personas/issues/163))
 
 - Research whether PowerShell Profiles can safely support the current WSL 2 Remote window
-  ([#182](https://github.com/SamErde/Personas/issues/182)).
+  ([#182](https://github.com/SamErde/Personas/issues/182)). The [initial feasibility spike](spikes/wsl-powershell-feasibility.md)
+  stopped short of product support; copy-path and the actual remote view remain unverified.
 - Complete the finite discovery-validation matrix, distinguishing automated, hosted-integration,
   and live evidence ([#184](https://github.com/SamErde/Personas/issues/184)).
 

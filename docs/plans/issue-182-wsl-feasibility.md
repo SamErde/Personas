@@ -1,5 +1,7 @@
 # Issue #182: WSL 2 PowerShell Profiles feasibility
 
+**Status:** Initial research stopped short of proving copy-path and the product view. See the [observed findings](../spikes/wsl-powershell-feasibility.md); #182 remains open. The remaining steps below are conditional, not completed evidence.
+
 ## Decision to make
 
 Determine whether the connected WSL 2 Remote window can host the existing PowerShell Profiles slice for its current Linux user while VS Code Profiles, the Extension Matrix, and Git Configuration remain local-window-only. This is a research gate, not permission to ship remote file mutations.

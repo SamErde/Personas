@@ -1,6 +1,6 @@
 # WSL 2 Remote PowerShell Profiles feasibility (#182)
 
-**Observed:** 2026-12-07, VS Code 1.149.0 on Windows x64 connected to Ubuntu WSL 2. **Result:** The existing discovery, response validator, inventory builder, and open-existing operation can run in a WSL workspace extension host. Copy-path did not pass in this setup. No production WSL support or remote file mutation is enabled.
+**Observed:** 2026-12-07, VS Code 1.149.0 on Windows x64 connected to Ubuntu WSL 2. **Result:** The existing discovery, response validator, and inventory builder ran in a WSL workspace extension host. The probe opened one existing file through VS Code document APIs; it did not exercise the product's guarded open action. Copy-path remains unproven in this setup. No production WSL support or remote file mutation is enabled.
 
 ## Method and observation
 
@@ -21,7 +21,7 @@ The first launch supplied a development path from Windows and did not activate t
 
 The host-placement result refutes a claim that PowerShell code cannot run in the connected WSL host at all. A single extension entry point with workspace preference might be viable if the other three areas remain unavailable in remote windows and ordinary local windows continue to work. That product design has not been exercised. Keeping those areas active locally in the *same* WSL window would require a companion extension or local/remote bridge, which #182 excludes from its smallest solution.
 
-The minimum success case is not met: copy-path failed, the existing PowerShell webview inventory was not rendered in the WSL host, and the local UI document URI was not captured. Do not change production `extensionKind` or remove the remote guard from `PowerShellController` on this evidence. In particular, deleting the guard would also expose create-on-open, reveal, Trash, watchers, and reconciliation. A future read-only implementation must verify user and probe-path agreement before publishing actionable rows; the current service paints passive rows before its background probes settle.
+The minimum success case is not met: copy-path remains unproven, the existing PowerShell webview inventory was not rendered in the WSL host, and the local UI document URI was not captured. Do not change production `extensionKind` or remove the remote guard from `PowerShellController` on this evidence. In particular, deleting the guard would also expose create-on-open, reveal, Trash, watchers, and reconciliation. A future read-only implementation must verify user and probe-path agreement before publishing actionable rows; the current service paints passive rows before its background probes settle.
 
 Create, reveal, watching, symlink handling, and recoverable Trash remain unavailable remotely. Before any of those are proposed, verify the specific action in a disposable WSL Remote window: creation without a symlink or path race; reveal targeting the connected distribution; watcher recovery through file and directory replacement; rejection of links into Windows mounts and ambiguous targets; and link-only, recoverable Trash behavior. A successful open of one regular file proves none of these mutations.
 
@@ -29,4 +29,4 @@ Continue #182 only after the copy-path behavior is explained and the existing vi
 
 ## Local-window regression
 
-On the issue worktree at upstream `965eb16`, `npm run lint` and `npm run build` passed. `npm test` passed 611 tests with 21 skipped after linking the worktree to the existing dependency directory; an initial attempt without that link failed only because the cleanup test's temporary checkout could not resolve `koffi`. `npm run test:integration:prebuilt` passed against a sandboxed VS Code 1.149.0 Windows x64 host, including Home view contributions, effective Git configuration, and opening a disposable PowerShell profile. This is local-window evidence, not a WSL production-view test.
+In the issue worktree, `npm run lint` and `npm run build` passed, and `npm test` passed 611 tests with 21 skipped. `npm run test:integration:prebuilt` passed against sandboxed VS Code 1.149.0 and 1.101.0 Windows x64 hosts, including Home view contributions, effective Git configuration, and opening a disposable PowerShell profile. The minimum-engine Git test needed an active-editor wait, tracked in [#205](https://github.com/SamErde/Personas/issues/205); it then passed locally and in hosted Windows CI. This is local-window evidence, not a WSL production-view test.
