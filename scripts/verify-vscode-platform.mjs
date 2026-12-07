@@ -1001,11 +1001,13 @@ function sourceRetryDelay(response, attempt) {
   const serverDelay = Number.isFinite(seconds) && seconds >= 0
     ? seconds * 1000 : retryAfter === null ? 0 : Date.parse(retryAfter) - Date.now();
   const backoff = 10_000 * 2 ** (attempt - 1);
-  return Math.min(60_000, Math.max(backoff, Number.isFinite(serverDelay) ? serverDelay : 0));
+  return Math.max(backoff, Number.isFinite(serverDelay) ? serverDelay : 0);
 }
 
 async function fetchExactBuildSource(request, label) {
   const maxAttempts = 4;
+  const maxRetryWaitMs = 300_000;
+  let retryWaitMs = 0;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await request(AbortSignal.timeout(30_000));
     if (response.ok) return response.text();
@@ -1015,6 +1017,10 @@ async function fetchExactBuildSource(request, label) {
     }
     const waitMs = sourceRetryDelay(response, attempt);
     if (response.body) await response.body.cancel().catch(() => undefined);
+    if (waitMs > maxRetryWaitMs - retryWaitMs) {
+      assert.fail(`cannot read exact-build VS Code ${label}: HTTP 429 cooldown exceeds ${maxRetryWaitMs / 1000}s retry budget`);
+    }
+    retryWaitMs += waitMs;
     await delay(waitMs);
   }
   assert.fail(`cannot read exact-build VS Code ${label}`);

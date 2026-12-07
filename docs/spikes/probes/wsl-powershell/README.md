@@ -8,7 +8,15 @@ From the repository root, build `extension.js` with:
 node -e "require('esbuild').buildSync({entryPoints:['docs/spikes/probes/wsl-powershell/extension.ts'],outfile:'docs/spikes/probes/wsl-powershell/extension.js',bundle:true,platform:'node',format:'cjs',external:['vscode']})"
 ```
 
-Copy `package.json` and the generated `extension.js` to a temporary directory inside the **connected WSL distribution**. From a shell in that WSL distribution, start a new VS Code WSL Remote development window with `code --new-window --disable-extension ms-vscode.PowerShell --disable-extension ms-vscode.powershell-preview --extensionDevelopmentPath=/tmp/personas-issue-182-probe /home/<current-user>`, substituting the temporary extension directory and current user's home. Disabling stable and preview PowerShell extensions in this test window is a prerequisite: opening a `.ps1` document could otherwise activate one and run a separate session with profile loading. The probe also stops before any clipboard or open action if either extension is visible to its host. Check that the window is actually connected to WSL before using the output. Read the JSON in WSL; do not infer host placement from a command-line PowerShell run.
+From a standalone terminal in the **connected WSL distribution**, run the following commands with the repository root as the working directory. The source files must be accessible in WSL. `mktemp -d` creates a new private directory, and the exact resulting path is passed to VS Code. Do not launch this example from VS Code's integrated WSL terminal, whose open request can drop the development and extension-disable flags.
+
+```sh
+probe_dir="$(mktemp -d /tmp/personas-issue-182-probe.XXXXXXXX)"
+cp docs/spikes/probes/wsl-powershell/package.json docs/spikes/probes/wsl-powershell/extension.js "$probe_dir/"
+code --new-window --disable-extension ms-vscode.PowerShell --disable-extension ms-vscode.powershell-preview --extensionDevelopmentPath="$probe_dir" "$HOME"
+```
+
+Disabling stable and preview PowerShell extensions in this test window is a prerequisite: opening a `.ps1` document could otherwise activate one and run a separate session with profile loading. The probe also stops before any clipboard or open action if either extension is visible to its host. Check that the window is actually connected to WSL before using the output. Read the JSON in WSL; do not infer host placement from a command-line PowerShell run.
 
 The probe reports its observation file path in a VS Code notification. In WSL, `find /tmp -maxdepth 2 -path '/tmp/personas-issue-182-*/observation.json'` locates observation files from recent runs.
 
