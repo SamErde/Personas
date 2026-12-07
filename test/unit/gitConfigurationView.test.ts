@@ -159,6 +159,11 @@ function deferNextInspection(service: ReturnType<typeof setup>['service']): (res
   return (result) => resume(result);
 }
 
+async function expectInspectedFolders(view: GitConfigurationView, service: ReturnType<typeof setup>['service'], folders: string[]): Promise<void> {
+  await view.refresh();
+  expect(service.inspect).toHaveBeenLastCalledWith(folders);
+}
+
 /** The rows as the user reads them: label, description, and whether the row has an open button. */
 function rows(view: GitConfigurationView, parent?: GitNode): unknown[] {
   return view.getChildren(parent).map((node) => {
@@ -192,37 +197,33 @@ it('takes the repository of the active editor\'s file, else of the first workspa
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.workspaceFolders = [at('code', 'other'), at('code', 'third')];
   const { service, view } = setup();
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  const withFile = [at('code', 'work', 'src'), at('code', 'other')];
+  const workspaceOnly = [at('code', 'other')];
+  await expectInspectedFolders(view, service, withFile);
 
   // An editor that shows no file, such as the effective configuration document, changes nothing.
   mock.activeFile = '/Effective Git Configuration (read-only)';
   mock.activeScheme = 'personas-readonly';
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  await expectInspectedFolders(view, service, withFile);
 
   // Nor does the moment between two documents, when a tab is open and no text editor is active.
   mock.activeFile = undefined;
   mock.tabOpen = true;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  await expectInspectedFolders(view, service, withFile);
 
   // An empty editor area gives up the old repository.
   mock.tabOpen = false;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'other')]);
+  await expectInspectedFolders(view, service, workspaceOnly);
 
   // Reopen the file, then close its active split while another split retains a tab.
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.activeScheme = 'file';
   mock.tabOpen = true;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  await expectInspectedFolders(view, service, withFile);
   mock.activeFile = undefined;
   mock.tabOpen = false;
   mock.otherTabOpen = true;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'other')]);
+  await expectInspectedFolders(view, service, workspaceOnly);
 });
 
 it('with no repository, says only system and global configuration is shown and states no include status', async () => {
