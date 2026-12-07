@@ -75,7 +75,7 @@ async function inspectLinuxDirectory(directory: string, rootDevice: number): Pro
 }
 
 async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: number): Promise<{path: string; scope: string; host: string; state: string}> {
-  if (!location.path) throw new Error('Unresolved profile row');
+  assert.ok(location.path, 'Unresolved profile row');
   const row = {path:location.path,scope:location.scope,host:location.host};
   let metadata: Awaited<ReturnType<typeof fs.open>>;
   try {
@@ -113,7 +113,7 @@ function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<stri
     context.extension.extensionKind === vscode.ExtensionKind.Workspace,
     os.release().toLowerCase().includes('wsl2'), user.homedir === process.env.HOME,
   ];
-  if (!verified.every(Boolean)) throw new Error('Not a verified WSL 2 workspace host/user');
+  assert.ok(verified.every(Boolean), 'Not a verified WSL 2 workspace host/user');
 }
 
 async function requireNativeInstallation(installation: Installation, rootDevice: number): Promise<void> {
@@ -170,7 +170,7 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
       const userDirectoryState = await inspectLinuxDirectory(expected, rootDevice);
       const locations = buildProfileLocations('linux', [{...edition,userDirectory:response.userDirectory,installations:[candidate]}]);
       const candidateRows = await Promise.all(locations.map(async location => {
-        if (!location.path) throw new Error('Unresolved profile row');
+        assert.ok(location.path, 'Unresolved profile row');
         if (location.scope === 'Current User' && userDirectoryState === 'missing') {
           return {path:location.path,scope:location.scope,host:location.host,state:'missing'};
         }
@@ -191,15 +191,14 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   result.rows = accepted.rows;
   const existing = accepted.rows.find(row => row.state === 'existing' && row.scope === 'Current User'
     && safeLinuxPath(row.path));
-  if (!existing) throw new Error('No regular existing current-user profile for open proof');
+  assert.ok(existing, 'No regular existing current-user profile for open proof');
   await requireUnlinkedLinuxPath(existing.path, rootDevice);
   return existing.path;
 }
 
 async function observeCopyAndOpen(file: string, rootDevice: number, result: Record<string, unknown>): Promise<void> {
-  if (['ms-vscode.PowerShell', 'ms-vscode.powershell-preview'].some(id => vscode.extensions.getExtension(id))) {
-    throw new Error('Disable stable and preview PowerShell extensions in this WSL test window');
-  }
+  assert.ok(!['ms-vscode.PowerShell', 'ms-vscode.powershell-preview'].some(id => vscode.extensions.getExtension(id)),
+    'Disable stable and preview PowerShell extensions in this WSL test window');
   try {
     const previous = await vscode.env.clipboard.readText();
     if (previous === file) {
@@ -214,7 +213,7 @@ async function observeCopyAndOpen(file: string, rootDevice: number, result: Reco
     result.clipboardError = String(error);
   }
   await requireUnlinkedLinuxPath(file, rootDevice);
-  if (!(await fs.lstat(file)).isFile()) throw new Error('Profile is no longer a regular file');
+  assert.ok((await fs.lstat(file)).isFile(), 'Profile is no longer a regular file');
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
   await vscode.window.showTextDocument(document, {preview:false});
   await new Promise(resolve => setTimeout(resolve, 500));
