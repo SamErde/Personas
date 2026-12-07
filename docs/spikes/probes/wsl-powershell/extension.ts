@@ -27,6 +27,32 @@ async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promi
   if ((await fs.stat(file)).dev !== rootDevice) throw new Error('Non-distribution filesystem rejected');
 }
 
+async function inspectLinuxDirectory(directory: string, rootDevice: number): Promise<'existing' | 'missing'> {
+  if (!safeLinuxPath(directory)) throw new Error('Windows-mounted or non-Linux directory rejected');
+  let current = '/';
+  for (const segment of directory.split('/').filter(Boolean)) {
+    current = path.join(current, segment);
+    let metadata: Awaited<ReturnType<typeof fs.open>>;
+    try {
+      // Metadata-only inspection distinguishes an absent component from a dangling link.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      metadata = await fs.open(current, O_PATH | fsConstants.O_NOFOLLOW);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+      throw error;
+    }
+    try {
+      const inspected = await metadata.stat();
+      if (!inspected.isDirectory() || inspected.dev !== rootDevice) {
+        throw new Error('Linked, non-directory, or non-distribution profile ancestor rejected');
+      }
+    } finally {
+      await metadata.close();
+    }
+  }
+  return 'existing';
+}
+
 async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: number): Promise<{path: string; scope: string; host: string; state: string}> {
   if (!location.path) throw new Error('Unresolved profile row');
   const row = {path:location.path,scope:location.scope,host:location.host};
@@ -76,14 +102,25 @@ async function requireNativeInstallation(installation: Installation, rootDevice:
   await requireUnlinkedLinuxPath(installation.home, rootDevice);
   await requireUnlinkedLinuxPath(installation.executable, rootDevice);
   await requireUnlinkedLinuxPath(path.join(installation.home, 'System.Management.Automation.dll'), rootDevice);
-  const executable = await fs.open(installation.executable, 'r');
+  // Pin the launcher before testing its header; a replaced FIFO cannot block this read.
+  // eslint-disable-next-line security/detect-non-literal-fs-filename
+  const metadata = await fs.open(installation.executable, O_PATH | fsConstants.O_NOFOLLOW);
   try {
-    const header = Buffer.alloc(4);
-    if ((await executable.read(header, 0, 4, 0)).bytesRead !== 4 || !header.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
-      throw new Error('PowerShell launcher is not a native Linux executable');
+    const inspected = await metadata.stat();
+    if (!inspected.isFile() || inspected.dev !== rootDevice) throw new Error('PowerShell launcher is not a local regular file');
+    const executable = await fs.open(`/proc/self/fd/${metadata.fd}`, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    try {
+      const opened = await executable.stat();
+      if (opened.dev !== inspected.dev || opened.ino !== inspected.ino) throw new Error('PowerShell launcher changed during inspection');
+      const header = Buffer.alloc(4);
+      if ((await executable.read(header, 0, 4, 0)).bytesRead !== 4 || !header.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
+        throw new Error('PowerShell launcher is not a native Linux executable');
+      }
+    } finally {
+      await executable.close();
     }
   } finally {
-    await executable.close();
+    await metadata.close();
   }
 }
 
@@ -92,6 +129,7 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   const editions = await discoverPowerShell(undefined, false);
   const edition = editions.find(item => item.edition === 'PowerShell 7');
   if (!edition) throw new Error('No supported Linux PowerShell edition');
+  if (edition.reason) result.discoveryReason = edition.reason;
   const rejectedLaunchers: {executable: string; passiveHome?: string; reportedHome?: string; reason: string}[] = [];
   let installation: Installation | undefined;
   let probe: Awaited<ReturnType<typeof probeInstallation>> | undefined;
@@ -111,13 +149,16 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
         throw new Error('Reported full profile path mismatch');
       }
       await requireUnlinkedLinuxPath(response.home, rootDevice);
-      await requireUnlinkedLinuxPath(expected, rootDevice);
+      const userDirectoryState = await inspectLinuxDirectory(expected, rootDevice);
       const locations = buildProfileLocations('linux', [{...edition,userDirectory:response.userDirectory,installations:[candidate]}]);
-      for (const location of locations) {
+      const candidateRows = await Promise.all(locations.map(async location => {
         if (!location.path) throw new Error('Unresolved profile row');
+        if (location.scope === 'Current User' && userDirectoryState === 'missing') {
+          return {path:location.path,scope:location.scope,host:location.host,state:'missing'};
+        }
         await requireUnlinkedLinuxPath(path.dirname(location.path), rootDevice);
-      }
-      const candidateRows = await Promise.all(locations.map(location => inspectWithoutFollowing(location, rootDevice)));
+        return inspectWithoutFollowing(location, rootDevice);
+      }));
       const allHosts = candidateRows.find(row => row.scope === 'Current User' && row.host === 'All Hosts');
       if (response.userProfilePath !== allHosts?.path) throw new Error('Reported full profile path mismatch');
       installation = candidate;
