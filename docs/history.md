@@ -147,6 +147,9 @@ highlights:
   - a new README and user guide;
   - planned work moved into tracking issues #162–#168;
   - the stale documents listed below removed.
+- **VS Code profile management retired** (2026-12-07): Creating, deleting, and renaming VS Code
+  profiles from Personas was removed from the roadmap and #164. VS Code's Profiles editor already
+  handles those actions; Personas continues to show profiles and manage their extensions.
 
 ## Renamed identifiers
 
@@ -169,7 +172,7 @@ places shown, and the originals remain available at the last commit that contain
 
 | Document | Where its content went |
 | --- | --- |
-| [v1 implementation plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/superpowers/plans/2026-07-03-visex-v1.md) | Facts in `docs/spikes/findings.md`; remaining deferred items in #164; the not-planned sets, baselines, sync, and Differences view decision in #165 |
+| [v1 implementation plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/superpowers/plans/2026-07-03-visex-v1.md) | Facts in `docs/spikes/findings.md`; remaining deferred cleanup items in #164; the not-planned sets, baselines, sync, and Differences view decision in #165; the VS Code profile management decision above |
 | [Current workspace status plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-08-10-current-workspace-extension-status.md) and its [agent prompt](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-08-10-current-workspace-extension-status-prompt.md) | Boundaries in ADR-0003; open scenarios in #167 |
 | [Extension Matrix filters plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-11-15-extension-matrix-filters.md) | ADR-0004; install-source fact in `findings.md` |
 | [Home layout polish plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-11-26-home-layout-polish.md) | `findings.md` (Home view layout, Opening Settings) |

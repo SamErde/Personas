@@ -110,6 +110,8 @@ The VS Code Profiles view lists every profile in the same order as the matrix: D
 
 The view also shows the **Current workspace** card and a summary of orphaned extensions, with any warnings about profile data that couldn't be read.
 
+Create, rename, and delete VS Code profiles in VS Code's built-in Profiles editor. Personas reads those changes and updates the view and matrix.
+
 ## Orphan cleanup
 
 An extension is **orphaned** when it's still on disk but no profile includes it, and it isn't applied to all profiles. Orphans are found per extension, not per version.

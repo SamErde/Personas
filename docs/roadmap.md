@@ -31,7 +31,6 @@ A Git persona is a saved, named Git identity that you can apply to the right rep
 ## Extension Matrix and cleanup ([#164](https://github.com/SamErde/Personas/issues/164))
 
 - Cleaning up stale profile folders and old versions of installed extensions.
-- Creating, deleting, and renaming profiles from Personas.
 - Showing translated extension display names.
 
 ## Waiting on VS Code
