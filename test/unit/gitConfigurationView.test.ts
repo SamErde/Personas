@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
   activeScheme: 'file',
   /** Whether the editor area has a tab open, with or without a text editor in it. */
   tabOpen: false,
+  otherTabOpen: false,
   workspaceFolders: [] as string[],
   tree: { visible: true, message: undefined as string | undefined, description: undefined as string | undefined },
   visibility: (() => undefined) as () => void,
@@ -40,7 +41,10 @@ vi.mock('vscode', () => {
       get activeTextEditor() {
         return mock.activeFile === undefined ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } };
       },
-      tabGroups: { get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }]; } },
+      tabGroups: {
+        get activeTabGroup() { return { tabs: mock.tabOpen ? [{}] : [] }; },
+        get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }, { tabs: mock.otherTabOpen ? [{}] : [] }]; },
+      },
       onDidChangeActiveTextEditor: (callback: (editor: { document: { uri: { scheme: string; fsPath: string } } } | undefined) => void) => {
         mock.editorChanged = () => callback(mock.activeFile === undefined
           ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } });
@@ -90,6 +94,7 @@ afterEach(() => {
   mock.activeFile = undefined;
   mock.activeScheme = 'file';
   mock.tabOpen = false;
+  mock.otherTabOpen = false;
   vi.unstubAllEnvs();
   mock.workspaceFolders = [];
   mock.tree = { visible: true, message: undefined, description: undefined };
@@ -202,8 +207,20 @@ it('takes the repository of the active editor\'s file, else of the first workspa
   await view.refresh();
   expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
 
-  // An empty editor area does: the first workspace folder is all that is left.
+  // An empty editor area gives up the old repository.
   mock.tabOpen = false;
+  await view.refresh();
+  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'other')]);
+
+  // Reopen the file, then close its active split while another split retains a tab.
+  mock.activeFile = at('code', 'work', 'src', 'index.ts');
+  mock.activeScheme = 'file';
+  mock.tabOpen = true;
+  await view.refresh();
+  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  mock.activeFile = undefined;
+  mock.tabOpen = false;
+  mock.otherTabOpen = true;
   await view.refresh();
   expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'other')]);
 });

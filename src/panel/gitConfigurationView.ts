@@ -214,9 +214,9 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
    */
   private candidateFolders(): string[] {
     const editor = vscode.window.activeTextEditor?.document.uri;
-    // With a tab open and no text editor, the editor is between two documents or shows something
-    // that is not text; only an empty editor area gives the current repository up.
-    if (!editor && vscode.window.tabGroups.all.every(group => group.tabs.length === 0)) this.editorFolder = undefined;
+    // With a tab open and no text editor, the editor is between documents or shows something
+    // that is not text. An empty active split gives up its old repository even if other splits have tabs.
+    if (!editor && vscode.window.tabGroups.activeTabGroup.tabs.length === 0) this.editorFolder = undefined;
     else if (editor?.scheme === 'file') this.editorFolder = path.dirname(editor.fsPath);
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     return [
