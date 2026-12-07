@@ -349,35 +349,40 @@ export class PowerShellController implements vscode.Disposable {
   }
   private async handleWsl(message: PowerShellAction): Promise<void> {
     if (this.disposed) return;
-    const {action, generation, id} = message;
+    const {action} = message;
     if (action === 'refresh') return this.refresh();
     if (action === 'openSettings') {
       await vscode.commands.executeCommand('personas.openSettings');
       return;
     }
-    if (action !== 'open' && action !== 'copy') return;
+    if (action === 'open' || action === 'copy') await this.actOnWslRow(action, message);
+  }
+  private isCurrentWslSelection(inventory: PowerShellInventory | undefined, generation?: number): boolean {
+    return this.active && !this.disposed && inventory === this.lastInventory
+      && generation === this.wslGeneration && runtimeDiscoveryAllowed();
+  }
+  private async actOnWslRow(action: 'open' | 'copy', {generation, id}: PowerShellAction): Promise<void> {
     const inventory = this.lastInventory;
     const row = inventory?.rows.find(item => item.id === id);
     const device = this.wslDevice;
-    const authorized = () => this.active && !this.disposed && inventory === this.lastInventory
-      && generation === this.wslGeneration && runtimeDiscoveryAllowed();
+    const authorized = () => this.isCurrentWslSelection(inventory, generation);
     if (!row?.path || !row.actions?.includes(action) || device === undefined || !authorized()) return;
     try {
       const latest = await inspectWslRow(row, device);
       if (!authorized()) return;
       if (latest.state !== 'existing') throw new Error('The WSL profile is unavailable. Refresh and try again.');
-      if (action === 'copy') {
-        await vscode.env.clipboard.writeText(row.path);
-        return;
-      }
-      const uri = vscode.Uri.file(row.path);
-      const document = await vscode.workspace.openTextDocument(uri);
-      if (authorized() && document.uri.toString() === uri.toString()) {
-        await vscode.window.showTextDocument(document, {preview:false});
-      }
+      if (action === 'copy') await vscode.env.clipboard.writeText(row.path);
+      else await this.openWslProfile(row.path, authorized);
     } catch (error) {
       void vscode.window.showErrorMessage('Personas: ' + String(error));
       if (authorized()) await this.refresh();
+    }
+  }
+  private async openWslProfile(file: string, authorized: () => boolean): Promise<void> {
+    const uri = vscode.Uri.file(file);
+    const document = await vscode.workspace.openTextDocument(uri);
+    if (authorized() && document.uri.toString() === uri.toString()) {
+      await vscode.window.showTextDocument(document, {preview:false});
     }
   }
   dispose(): void {

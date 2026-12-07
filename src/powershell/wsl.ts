@@ -3,13 +3,23 @@ import { constants } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { discoverPowerShell, probeInstallation, runFile, userProfileDirectory } from './discovery';
-import { buildProfileLocations, type Installation, type PowerShellInventory, type ProfileRow } from './profiles';
+import { buildProfileLocations, type EditionInfo, type Installation, type PowerShellInventory, type ProfileRow } from './profiles';
+
+const windowsMountRoots = ['/mnt', '/run/desktop/mnt/host'];
+
+function isDistributionPath(file: string): boolean {
+  return file.startsWith('/') && file === path.posix.normalize(file) && !file.includes('\\')
+    && !windowsMountRoots.some(root => file === root || file.startsWith(root + '/'));
+}
+
+function requireSystemOwner(info: {uid: number; mode: number}): void {
+  if (info.uid !== 0 || (info.mode & 0o022) !== 0) {
+    throw new Error('PowerShell installation must be system-owned');
+  }
+}
 
 async function checkedPath(file: string, device: number, directory: boolean, trusted = false): Promise<void> {
-  if (!file.startsWith('/') || file !== path.posix.normalize(file) || file.includes('\\')
-    || /^\/(mnt|run\/desktop\/mnt\/host)(\/|$)/.test(file)) {
-    throw new Error('Expected a canonical path on the WSL distribution filesystem');
-  }
+  if (!isDistributionPath(file)) throw new Error('Expected a canonical path on the WSL distribution filesystem');
   let current = '/';
   for (const part of ['', ...file.split('/').filter(Boolean)]) {
     current = path.posix.join(current, part);
@@ -18,9 +28,7 @@ async function checkedPath(file: string, device: number, directory: boolean, tru
     if (info.dev !== device || !(current === file && !directory ? info.isFile() : info.isDirectory())) {
       throw new Error('Linked, mounted, or unsupported path');
     }
-    if (trusted && (info.uid !== 0 || (info.mode & 0o022) !== 0)) {
-      throw new Error('PowerShell installation must be system-owned');
-    }
+    if (trusted) requireSystemOwner(info);
   }
 }
 
@@ -53,11 +61,7 @@ async function verifyInstallation(installation: Installation, device: number): P
   }
 }
 
-export async function discoverWslProfiles(
-  generation: number,
-  canProbe: () => boolean,
-  publish: (inventory: PowerShellInventory, device: number) => void,
-): Promise<void> {
+async function wslRuntimeEnvironment(): Promise<{env: NodeJS.ProcessEnv; homedir: string; device: number}> {
   const {homedir} = os.userInfo();
   if (homedir !== process.env.HOME) throw new Error('Connected Linux home does not match the account home');
   const device = (await fs.stat('/')).dev;
@@ -65,64 +69,85 @@ export async function discoverWslProfiles(
   const env: NodeJS.ProcessEnv = Object.assign(Object.create(null), {
     HOME: homedir, POWERSHELL_TELEMETRY_OPTOUT: '1',
   });
-  if (process.env.XDG_CONFIG_HOME) {
+  const xdg = process.env.XDG_CONFIG_HOME;
+  if (xdg) {
     try {
-      await checkedPath(process.env.XDG_CONFIG_HOME, device, true);
+      await checkedPath(xdg, device, true);
     } catch (error) {
       // An uncreated directory still has a candidate path. Its existing ancestors were checked.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    env.XDG_CONFIG_HOME = process.env.XDG_CONFIG_HOME;
+    env.XDG_CONFIG_HOME = xdg;
   }
-  Object.freeze(env);
+  return {env:Object.freeze(env), homedir, device};
+}
 
-  const editions = await discoverPowerShell(undefined, false);
-  const edition = editions[0]!;
-  const candidates = await Promise.all(edition.installations.map(async installation => {
+async function discoverWslEdition(device: number): Promise<EditionInfo> {
+  const [edition] = await discoverPowerShell(undefined, false);
+  if (!edition) return {edition:'PowerShell 7', installations:[]};
+  const installations: Installation[] = [];
+  for (const installation of edition.installations) {
     try {
       await verifyInstallation(installation, device);
-      return installation;
+      installations.push(installation);
     } catch {
-      return undefined;
+      // Omit installations outside the supported native Linux layouts.
     }
-  }));
-  edition.installations = candidates.filter(installation => installation !== undefined);
-  edition.userDirectory = edition.installations.length
-    ? userProfileDirectory('linux', edition.edition, env, homedir) : undefined;
-  const rows = await Promise.all(buildProfileLocations('linux', editions)
-    .map(location => inspectWslRow({...location, readOnly:true, state:'unresolved', actions:[]}, device)));
-  const available = edition.installations.length > 0;
-  const initial = {
-    ...edition,
-    resolving:available && canProbe(),
-    reason:available ? undefined : 'No supported system PowerShell installation found.',
-  };
-  publish({editions:[initial], rows, wsl:true}, device);
-  if (!available || !canProbe()) return;
+  }
+  return {...edition, installations};
+}
 
+async function verifyReportedPaths(
+  edition: EditionInfo, userDirectory: string, device: number, env: NodeJS.ProcessEnv, canProbe: () => boolean,
+): Promise<Set<string>> {
   const verified = new Set<string>();
+  const expectedProfile = path.posix.join(userDirectory, 'profile.ps1');
   for (const installation of edition.installations) {
-    if (!canProbe()) return;
+    if (!canProbe()) break;
     try {
       const reported = await probeInstallation(installation, edition.edition, async (executable, args) => {
         await verifyInstallation(installation, device);
         if (!canProbe()) throw new Error('Runtime discovery was revoked');
         return runFile(executable, args, env);
       });
-      if (reported.home === installation.home && reported.userDirectory === edition.userDirectory
-        && reported.userProfilePath === path.posix.join(edition.userDirectory!, 'profile.ps1')) {
+      if (reported.home === installation.home && reported.userDirectory === userDirectory
+        && reported.userProfilePath === expectedProfile) {
         verified.add(installation.id);
       }
     } catch {
       // Keep rows passive if the installation cannot report validated profile paths.
     }
   }
+  return verified;
+}
+
+export async function discoverWslProfiles(
+  generation: number,
+  canProbe: () => boolean,
+  publish: (inventory: PowerShellInventory, device: number) => void,
+): Promise<void> {
+  const {env, homedir, device} = await wslRuntimeEnvironment();
+  const edition = await discoverWslEdition(device);
+  const available = edition.installations.length > 0;
+  const userDirectory = available ? userProfileDirectory('linux', edition.edition, env, homedir) : undefined;
+  const initial = {
+    ...edition,
+    userDirectory,
+    resolving:available && canProbe(),
+    reason:available ? undefined : 'No supported system PowerShell installation found.',
+  };
+  const rows = await Promise.all(buildProfileLocations('linux', [initial])
+    .map(location => inspectWslRow({...location, readOnly:true, state:'unresolved', actions:[]}, device)));
+  publish({editions:[initial], rows, wsl:true}, device);
+  if (!userDirectory || !canProbe()) return;
+
+  const verified = await verifyReportedPaths(edition, userDirectory, device, env, canProbe);
   if (!canProbe()) return;
-  const reason = verified.size === edition.installations.length ? undefined : 'Some PowerShell profile paths could not be verified.';
+  const userPathsVerified = verified.size === edition.installations.length;
+  const reason = userPathsVerified ? undefined : 'Some PowerShell profile paths could not be verified.';
   const settled = await Promise.all(rows.map(async row => {
     const current = await inspectWslRow(row, device);
-    const agreed = current.installation
-      ? verified.has(current.installation) : verified.size === edition.installations.length;
+    const agreed = current.installation ? verified.has(current.installation) : userPathsVerified;
     return current.state === 'existing' && agreed
       ? {...current, actions:['open', 'copy'] as ProfileRow['actions'], generation} : current;
   }));

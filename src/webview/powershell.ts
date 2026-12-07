@@ -223,7 +223,7 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
   const what = `the ${row.host} PowerShell profile (${scope}, ${row.edition})`;
   const status = row.actions && !row.actions.length && row.state === 'existing' ? 'Path unverified' : row.state === 'missing' ? (row.readOnly ? 'Not created; this location is read-only' : '') : stateLabels[row.state];
 
-  const open = button('ps-open', 'open', () => dispatch('open', row.id, row.generation));
+  const open = button('ps-open', 'open', () => { dispatch('open', row.id, row.generation); });
   open.dataset.psNav = '';
   open.disabled = !(row.actions?.includes('open') ?? (row.state === 'existing' || creatable));
   open.setAttribute('aria-label', open.disabled ? `${status}: ${what}` : `${creatable ? 'Create and open' : 'Open'} ${what}`);
