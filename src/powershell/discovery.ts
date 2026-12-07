@@ -14,9 +14,9 @@ export function userProfileDirectory(
   return base && path.posix.isAbsolute(base) ? path.posix.join(base, 'powershell') : undefined;
 }
 
-export function runFile(executable: string, args: string[]): Promise<Buffer> {
+export function runFile(executable: string, args: string[], env?: NodeJS.ProcessEnv): Promise<Buffer> {
   return new Promise((resolve, reject) => execFile(executable, args, {
-    timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, encoding: 'buffer',
+    timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true, encoding: 'buffer', env,
   }, (error, stdout) => error ? reject(error) : resolve(stdout)));
 }
 

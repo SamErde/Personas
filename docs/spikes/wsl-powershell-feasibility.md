@@ -17,7 +17,7 @@ The development-only probe in [`probes/wsl-powershell`](probes/wsl-powershell) d
 
 The first launch supplied a development path from Windows and did not activate the probe. Starting the development extension from the WSL side with a WSL-local path activated it in the remote extension host. The observations above were reproduced with stable and preview PowerShell extensions disabled in the test window at 2026-12-07 14:08 UTC. The latest output was read from the private `/tmp/personas-issue-182-ZjaZin/observation.json` in that WSL instance. The research query ran directly regardless of the product's runtime-discovery setting; the latest recorded effective setting was `false`.
 
-A later read-only WSL `stat` check found `/` through `/opt/microsoft/powershell/7`, the launcher, and the engine assembly all on device `2096`, owned by UID `0`. The directories and launcher were mode `755`, and the assembly was mode `644`. This supports the committed ownership guard for that installation; it is not a rerun of the revised VS Code probe.
+A later read-only WSL `stat` check found `/` through `/opt/microsoft/powershell/7`, the launcher, and the engine assembly all on device `2096`, owned by UID `0`. The directories and launcher were mode `755`, and the assembly was mode `644`. This supports the committed ownership guard for that installation; it is not a rerun of the revised VS Code probe. The current probe also limits the PowerShell child environment to the verified `HOME` and, if configured, a canonical distribution-local `XDG_CONFIG_HOME`. That environment revision has not been rerun in VS Code WSL.
 
 ## Design result and remaining gates
 

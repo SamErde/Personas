@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
 import assert from 'node:assert/strict';
-import { discoverPowerShell, probeInstallation, userProfileDirectory } from '../../../../src/powershell/discovery';
+import { discoverPowerShell, probeInstallation, runFile, userProfileDirectory } from '../../../../src/powershell/discovery';
 import { buildProfileLocations } from '../../../../src/powershell/profiles';
 import type { Installation, ProfileLocation } from '../../../../src/powershell/profiles';
 
@@ -147,6 +147,17 @@ async function requireNativeInstallation(installation: Installation, rootDevice:
 
 async function observeInventory(user: os.UserInfo<string>, rootDevice: number, result: Record<string, unknown>): Promise<string> {
   await requireUnlinkedLinuxPath(user.homedir, rootDevice);
+  // Do not pass loader or runtime overrides from the extension host into this research query.
+  const childEnv: NodeJS.ProcessEnv = Object.create(null);
+  childEnv.HOME = user.homedir;
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  if (xdgConfigHome) {
+    assert.equal(path.posix.normalize(xdgConfigHome), xdgConfigHome, 'Non-canonical XDG_CONFIG_HOME rejected');
+    await inspectLinuxDirectory(xdgConfigHome, rootDevice);
+    childEnv.XDG_CONFIG_HOME = xdgConfigHome;
+  }
+  // Node may otherwise add NODE_V8_COVERAGE or permission flags despite an explicit env.
+  Object.freeze(childEnv);
   const editions = await discoverPowerShell(undefined, false);
   const edition = editions.find(item => item.edition === 'PowerShell 7');
   assert.ok(edition, 'No supported Linux PowerShell edition');
@@ -155,12 +166,13 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   result.rejectedLaunchers = rejectedLaunchers;
   let accepted: {installation: Installation; probe: Awaited<ReturnType<typeof probeInstallation>>;
     rows: Awaited<ReturnType<typeof inspectWithoutFollowing>>[]} | undefined;
-  const expected = userProfileDirectory('linux', edition.edition, process.env, user.homedir);
+  const expected = userProfileDirectory('linux', edition.edition, childEnv, user.homedir);
   for (const candidate of edition.installations) {
     let reportedHome: string | undefined;
     try {
       await requireNativeInstallation(candidate, rootDevice);
-      const response = await probeInstallation(candidate, edition.edition);
+      const response = await probeInstallation(candidate, edition.edition,
+        (executable, args) => runFile(executable, args, childEnv));
       reportedHome = response.home;
       assert.equal(response.home, candidate.home, 'Passive and reported PowerShell homes differ');
       assert.ok(expected, 'Current-user profile path mismatch');
