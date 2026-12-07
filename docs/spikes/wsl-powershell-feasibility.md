@@ -1,0 +1,32 @@
+# WSL 2 Remote PowerShell Profiles feasibility (#182)
+
+**Observed:** 2026-12-07, VS Code 1.149.0 on Windows x64 connected to Ubuntu WSL 2. **Result:** The existing discovery, response validator, inventory builder, and open-existing operation can run in a WSL workspace extension host. Copy-path did not pass in this setup. No production WSL support or remote file mutation is enabled.
+
+## Method and observation
+
+The development-only probe in [`probes/wsl-powershell`](probes/wsl-powershell) declared `extensionKind: ["workspace"]`. It ran from WSL temporary storage in a VS Code WSL Remote development window. The production `package.json` was not changed. The probe imported the repository's `discoverPowerShell`, `probeInstallation`, `buildProfileLocations`, and `inspectProfile`; its own action set had no create, delete, reveal, or watcher operation. PowerShell was started by the existing bounded `-NoProfile -NonInteractive -OutputFormat XML` probe and its existing response validator.
+
+| Check | Direct observation |
+| --- | --- |
+| Extension placement | `context.extension.extensionKind = Workspace`, `vscode.env.remoteName = wsl`, `process.platform = linux`, `context.extensionUri = file:///tmp/personas-issue-182-probe`; the effective `personas.powerShellProfiles.allowRuntimeDiscovery` setting was `true` |
+| Connected user | WSL 2 kernel `6.18.58.1-microsoft-standard-WSL2`, UID `1000`, passwd home and `HOME` both `/home/samerde` |
+| PowerShell | Linux candidate `/opt/microsoft/powershell/7/pwsh`; reported `$PSHOME = /opt/microsoft/powershell/7` and `$PROFILE.CurrentUserAllHosts = /home/samerde/.config/powershell/profile.ps1` |
+| Inventory | Six rows for that installation; the existing current-user All Hosts file was found at the reported path; no Windows profile path appeared |
+| Open existing | `openTextDocument(Uri.file(...))` and `showTextDocument` succeeded. In the remote extension host, the document and tab URI were `file:///home/samerde/.config/powershell/profile.ps1`; one matching open document and one matching tab were observed, with no UNC duplicate in that host. The local UI's URI representation was not captured. |
+| Copy path | `vscode.env.clipboard.writeText(path)` resolved, but immediate and one-second `readText()` comparisons both failed. A separate Windows clipboard read found length zero. The cause was not isolated; copy-path is **unproven**. |
+
+The first launch supplied a development path from Windows and did not activate the probe. Starting the development extension from the WSL side with a WSL-local path activated it in the remote extension host. The observations above were reproduced in the corrected probe at 2026-12-07 11:57 UTC. Its output was read from the private `/tmp/personas-issue-182-v5gPH5/observation.json` in that WSL instance. The research query ran directly regardless of the product's runtime-discovery setting; the recorded effective setting was `true`.
+
+## Design result and remaining gates
+
+The host-placement result refutes a claim that PowerShell code cannot run in the connected WSL host at all. A single extension entry point with workspace preference might be viable if the other three areas remain unavailable in remote windows and ordinary local windows continue to work. That product design has not been exercised. Keeping those areas active locally in the *same* WSL window would require a companion extension or local/remote bridge, which #182 excludes from its smallest solution.
+
+The minimum success case is not met: copy-path failed, the existing PowerShell webview inventory was not rendered in the WSL host, and the local UI document URI was not captured. Do not change production `extensionKind` or remove the remote guard from `PowerShellController` on this evidence. In particular, deleting the guard would also expose create-on-open, reveal, Trash, watchers, and reconciliation. A future read-only implementation must verify user and probe-path agreement before publishing actionable rows; the current service paints passive rows before its background probes settle.
+
+Create, reveal, watching, symlink handling, and recoverable Trash remain unavailable remotely. Before any of those are proposed, verify the specific action in a disposable WSL Remote window: creation without a symlink or path race; reveal targeting the connected distribution; watcher recovery through file and directory replacement; rejection of links into Windows mounts and ambiguous targets; and link-only, recoverable Trash behavior. A successful open of one regular file proves none of these mutations.
+
+Continue #182 only after the copy-path behavior is explained and the existing view is tested in the remote host with a host-side read-only allowlist. Record the remote and local view behavior, a local UI URI, and a local-window regression run before deciding on a production manifest change. WSL 1, SSH, dev containers, and local browsing of distributions remain out of scope.
+
+## Local-window regression
+
+On the issue worktree at upstream `965eb16`, `npm run lint` and `npm run build` passed. `npm test` passed 611 tests with 21 skipped after linking the worktree to the existing dependency directory; an initial attempt without that link failed only because the cleanup test's temporary checkout could not resolve `koffi`. `npm run test:integration:prebuilt` passed against a sandboxed VS Code 1.149.0 Windows x64 host, including Home view contributions, effective Git configuration, and opening a disposable PowerShell profile. This is local-window evidence, not a WSL production-view test.

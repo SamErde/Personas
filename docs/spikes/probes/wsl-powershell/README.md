@@ -1,0 +1,15 @@
+# WSL 2 workspace-host probe
+
+This is a development-only extension for #182. It imports Personas' existing PowerShell discovery and response validator, opens an existing regular current-user profile, and records clipboard and document-URI observations in a private `/tmp/personas-issue-182-*/observation.json` file. It has no create, delete, reveal, or watch action. It writes no profile file. Its direct `-NoProfile` query is research instrumentation and does not follow the product setting, which it records separately.
+
+From the repository root, build `extension.js` with:
+
+```sh
+node -e "require('esbuild').buildSync({entryPoints:['docs/spikes/probes/wsl-powershell/extension.ts'],outfile:'docs/spikes/probes/wsl-powershell/extension.js',bundle:true,platform:'node',format:'cjs',external:['vscode']})"
+```
+
+Copy `package.json` and the generated `extension.js` to a temporary directory inside the **connected WSL distribution**. From a shell in that WSL distribution, start a VS Code WSL Remote development window with `code --new-window --extensionDevelopmentPath=/tmp/personas-issue-182-probe /home/<current-user>`, substituting the temporary extension directory and current user's home. Check that the window is actually connected to WSL before using the output. Read the JSON in WSL; do not infer host placement from a command-line PowerShell run.
+
+The probe reports its output directory in a VS Code notification. In WSL, `find /tmp -maxdepth 2 -path '/tmp/personas-issue-182-*/observation.json'` locates observation files from recent runs.
+
+The probe's clipboard operation changes the current clipboard to the profile path when it succeeds. Do not run it with a sensitive clipboard value you need to retain. Its `activate` function runs the probe automatically for repeatable development-host startup evidence.
