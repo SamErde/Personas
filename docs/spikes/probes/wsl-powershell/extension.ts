@@ -143,10 +143,12 @@ async function observeCopyAndOpen(file: string, rootDevice: number, result: Reco
   await new Promise(resolve => setTimeout(resolve, 500));
   result.documentUri = document.uri.toString();
   result.documentFsPath = document.uri.fsPath;
+  const selectedPath = path.normalize(file);
   result.samePathOpenDocuments = vscode.workspace.textDocuments.filter(item =>
-    path.normalize(item.uri.fsPath) === path.normalize(file)).map(item => item.uri.toString());
+    path.normalize(item.uri.fsPath) === selectedPath).map(item => item.uri.with({query:'',fragment:''}).toString());
   result.openTabUris = vscode.window.tabGroups.all.flatMap(group => group.tabs).flatMap(tab =>
-    tab.input instanceof vscode.TabInputText ? [tab.input.uri.toString()] : []);
+    tab.input instanceof vscode.TabInputText && path.normalize(tab.input.uri.fsPath) === selectedPath
+      ? [tab.input.uri.with({query:'',fragment:''}).toString()] : []);
 }
 
 async function runProbe(context: vscode.ExtensionContext): Promise<void> {
