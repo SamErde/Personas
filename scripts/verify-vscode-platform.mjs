@@ -1021,8 +1021,15 @@ async function fetchExactBuildSource(request, label) {
 }
 
 async function inspectObsoleteSource(commit) {
+  assert.match(commit, /^[0-9a-f]{40}$/i, 'VS Code commit must be a full SHA');
   const sourceUrl = `https://raw.githubusercontent.com/microsoft/vscode/${commit}/src/vs/platform/extensionManagement/node/extensionManagementService.ts`;
-  const source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal }), 'source');
+  const allowedOrigins = new Set(['https://raw.githubusercontent.com']);
+  let source;
+  if (allowedOrigins.has(new URL(sourceUrl).origin)) {
+    source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal, redirect: 'error' }), 'source');
+  } else {
+    assert.fail('unexpected exact-build source origin');
+  }
   const lines = source.split('\n');
   const typedDictionaryLine = lineNumber(lines, 'Queue<IStringDictionary<boolean>>');
   const obsoleteResourceLine = lineNumber(lines, "userExtensionsLocation, '.obsolete'");
@@ -1045,8 +1052,15 @@ async function inspectObsoleteSource(commit) {
 }
 
 async function inspectFolderKeySource(commit) {
+  assert.match(commit, /^[0-9a-f]{40}$/i, 'VS Code commit must be a full SHA');
   const sourceUrl = `https://raw.githubusercontent.com/microsoft/vscode/${commit}/src/vs/platform/extensionManagement/common/extensionManagementUtil.ts`;
-  const source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal }), 'folder-key source');
+  const allowedOrigins = new Set(['https://raw.githubusercontent.com']);
+  let source;
+  if (allowedOrigins.has(new URL(sourceUrl).origin)) {
+    source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal, redirect: 'error' }), 'folder-key source');
+  } else {
+    assert.fail('unexpected exact-build source origin');
+  }
   const lines = source.split('\n');
   const optionalSuffixRegexLine = lineNumber(lines, 'const ExtensionKeyRegex = ');
   const parsedTargetLine = lineNumber(lines, 'matches[4] as TargetPlatform || undefined');
