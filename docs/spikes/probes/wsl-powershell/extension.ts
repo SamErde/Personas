@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { discoverPowerShell, probeInstallation, userProfileDirectory } from '../../../../src/powershell/discovery';
 import { buildProfileLocations } from '../../../../src/powershell/profiles';
-import type { ProfileLocation } from '../../../../src/powershell/profiles';
+import type { Installation, ProfileLocation } from '../../../../src/powershell/profiles';
 
 function safeLinuxPath(value: string): boolean {
   return path.posix.isAbsolute(value) && !value.includes('\\')
@@ -48,12 +48,7 @@ function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<stri
   if (!verified.every(Boolean)) throw new Error('Not a verified WSL 2 workspace host/user');
 }
 
-async function observeInventory(user: os.UserInfo<string>, rootDevice: number, result: Record<string, unknown>): Promise<string> {
-  await requireUnlinkedLinuxPath(user.homedir, rootDevice);
-  const editions = await discoverPowerShell(undefined, false);
-  const edition = editions.find(item => item.edition === 'PowerShell 7');
-  const installation = edition?.installations[0];
-  if (!edition || !installation) throw new Error('No supported Linux PowerShell installation');
+async function requireNativeInstallation(installation: Installation, rootDevice: number): Promise<void> {
   if (!installation.home || path.dirname(installation.executable) !== installation.home) {
     throw new Error('PowerShell launcher has no verified native installation home');
   }
@@ -69,28 +64,51 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   } finally {
     await executable.close();
   }
-  const probe = await probeInstallation(installation, edition.edition);
-  if (probe.home !== installation.home) {
-    result.passiveHome = installation.home;
-    result.reportedHome = probe.home;
-    throw new Error('Passive and reported PowerShell homes differ');
-  }
+}
+
+async function observeInventory(user: os.UserInfo<string>, rootDevice: number, result: Record<string, unknown>): Promise<string> {
+  await requireUnlinkedLinuxPath(user.homedir, rootDevice);
+  const editions = await discoverPowerShell(undefined, false);
+  const edition = editions.find(item => item.edition === 'PowerShell 7');
+  if (!edition) throw new Error('No supported Linux PowerShell edition');
+  const rejectedLaunchers: {executable: string; passiveHome?: string; reportedHome?: string; reason: string}[] = [];
+  let installation: Installation | undefined;
+  let probe: Awaited<ReturnType<typeof probeInstallation>> | undefined;
+  let rows: Awaited<ReturnType<typeof inspectWithoutFollowing>>[] | undefined;
   const expected = userProfileDirectory('linux', edition.edition, process.env, user.homedir);
-  if (!expected || probe.userDirectory !== expected || edition.userDirectory !== expected) {
-    throw new Error('Current-user profile path mismatch');
+  for (const candidate of edition.installations) {
+    let reportedHome: string | undefined;
+    try {
+      await requireNativeInstallation(candidate, rootDevice);
+      const response = await probeInstallation(candidate, edition.edition);
+      reportedHome = response.home;
+      if (response.home !== candidate.home) throw new Error('Passive and reported PowerShell homes differ');
+      if (!expected || response.userDirectory !== expected || edition.userDirectory !== expected) {
+        throw new Error('Current-user profile path mismatch');
+      }
+      if (response.userProfilePath !== path.join(expected, 'profile.ps1')) {
+        throw new Error('Reported full profile path mismatch');
+      }
+      await requireUnlinkedLinuxPath(response.home, rootDevice);
+      await requireUnlinkedLinuxPath(expected, rootDevice);
+      const locations = buildProfileLocations('linux', [{...edition,userDirectory:response.userDirectory,installations:[candidate]}]);
+      for (const location of locations) {
+        if (!location.path) throw new Error('Unresolved profile row');
+        await requireUnlinkedLinuxPath(path.dirname(location.path), rootDevice);
+      }
+      const candidateRows = await Promise.all(locations.map(location => inspectWithoutFollowing(location, rootDevice)));
+      const allHosts = candidateRows.find(row => row.scope === 'Current User' && row.host === 'All Hosts');
+      if (response.userProfilePath !== allHosts?.path) throw new Error('Reported full profile path mismatch');
+      installation = candidate;
+      probe = response;
+      rows = candidateRows;
+      break;
+    } catch (error) {
+      rejectedLaunchers.push({executable:candidate.executable,passiveHome:candidate.home,reportedHome,reason:String(error)});
+    }
   }
-  await requireUnlinkedLinuxPath(probe.home, rootDevice);
-  await requireUnlinkedLinuxPath(expected, rootDevice);
-  edition.userDirectory = probe.userDirectory;
-  edition.installations = [installation];
-  const locations = buildProfileLocations('linux', [edition]);
-  for (const location of locations) {
-    if (!location.path) throw new Error('Unresolved profile row');
-    await requireUnlinkedLinuxPath(path.dirname(location.path), rootDevice);
-  }
-  const rows = await Promise.all(locations.map(location => inspectWithoutFollowing(location, rootDevice)));
-  const allHosts = rows.find(row => row.scope === 'Current User' && row.host === 'All Hosts');
-  if (probe.userProfilePath !== allHosts?.path) throw new Error('Reported full profile path mismatch');
+  if (rejectedLaunchers.length) result.rejectedLaunchers = rejectedLaunchers;
+  if (!installation || !probe || !rows) throw new Error('No verified native Linux PowerShell installation');
   result.installation = installation;
   result.probe = probe;
   result.rows = rows;
