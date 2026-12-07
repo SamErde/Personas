@@ -150,6 +150,7 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   // Do not pass loader or runtime overrides from the extension host into this research query.
   const childEnv: NodeJS.ProcessEnv = Object.create(null);
   childEnv.HOME = user.homedir;
+  childEnv.POWERSHELL_TELEMETRY_OPTOUT = '1';
   const xdgConfigHome = process.env.XDG_CONFIG_HOME;
   if (xdgConfigHome) {
     assert.equal(path.posix.normalize(xdgConfigHome), xdgConfigHome, 'Non-canonical XDG_CONFIG_HOME rejected');
