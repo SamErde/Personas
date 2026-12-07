@@ -12,8 +12,8 @@ import type { Installation, ProfileLocation } from '../../../../src/powershell/p
 const O_PATH = 0o10000000;
 
 function safeLinuxPath(value: string): boolean {
-  return path.posix.isAbsolute(value) && !value.includes('\\')
-    && !value.startsWith('/mnt/') && !value.startsWith('/run/desktop/mnt/host/');
+  // Absolute Linux path, with no backslash or known Windows-drive mount prefix.
+  return /^\/(?!mnt\/|run\/desktop\/mnt\/host\/)[^\\]*$/.test(value);
 }
 
 async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promise<void> {
@@ -117,7 +117,8 @@ function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<stri
 }
 
 async function requireNativeInstallation(installation: Installation, rootDevice: number): Promise<void> {
-  const home = installation.home ?? '';
+  assert.ok(installation.home, 'PowerShell launcher has no verified native installation home');
+  const home = installation.home;
   assert.equal(path.dirname(installation.executable), home, 'PowerShell launcher has no verified native installation home');
   await requireTrustedInstallationPath(home, rootDevice, true);
   await requireTrustedInstallationPath(path.join(home, 'System.Management.Automation.dll'), rootDevice, false);
@@ -222,9 +223,9 @@ async function observeCopyAndOpen(file: string, rootDevice: number, result: Reco
   const selectedPath = path.normalize(file);
   result.samePathOpenDocuments = vscode.workspace.textDocuments.filter(item =>
     path.normalize(item.uri.fsPath) === selectedPath).map(item => item.uri.with({query:'',fragment:''}).toString());
-  result.openTabUris = vscode.window.tabGroups.all.flatMap(group => group.tabs).flatMap(tab =>
-    tab.input instanceof vscode.TabInputText && path.normalize(tab.input.uri.fsPath) === selectedPath
-      ? [tab.input.uri.with({query:'',fragment:''}).toString()] : []);
+  result.openTabUris = vscode.window.tabGroups.all.flatMap(group => group.tabs)
+    .filter(tab => tab.input instanceof vscode.TabInputText && path.normalize(tab.input.uri.fsPath) === selectedPath)
+    .map(tab => (tab.input as vscode.TabInputText).uri.with({query:'',fragment:''}).toString());
 }
 
 async function runProbe(context: vscode.ExtensionContext): Promise<void> {
