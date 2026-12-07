@@ -7,6 +7,32 @@ export function disabledProfileIds(inventory: Inventory): Set<string> {
   return new Set(inventory.warnings.flatMap((w) => w.affectedProfileIds));
 }
 
+/** Profile ids where the extension is directly installed (excludes profiles that only inherit it). */
+export function directInstallProfileIds(inventory: Inventory, extId: string): string[] {
+  const ext = inventory.extensions.find((e) => e.id === extId);
+  if (!ext) return [];
+  const nonInheriting = new Set(
+    inventory.profiles.filter((p) => !p.inheritsDefaultExtensions).map((p) => p.id),
+  );
+  return ext.installedIn.filter((pid) => nonInheriting.has(pid));
+}
+
+/**
+ * Profiles "Remove from every profile" should target: every profile the extension is directly
+ * installed in (see directInstallProfileIds), minus any disabled by a parse warning.
+ * Extensions applied to all profiles are never targeted: composeInventory propagates their id
+ * into every profile's installedIn, so directInstallProfileIds cannot distinguish real
+ * per-profile installs from that propagation — per-profile `--uninstall-extension` calls would
+ * act on installs that don't exist per-profile. VS Code's native flag is the correct affordance.
+ */
+export function removeFromEveryProfileTargets(inventory: Inventory, extId: string): Profile[] {
+  const ext = inventory.extensions.find((e) => e.id === extId);
+  if (!ext || ext.applyToAllProfiles) return [];
+  const disabledIds = disabledProfileIds(inventory);
+  const direct = new Set(directInstallProfileIds(inventory, extId).filter((pid) => !disabledIds.has(pid)));
+  return inventory.profiles.filter((p) => direct.has(p.id));
+}
+
 /** Each set holds the profiles that one kind of warning names. */
 export interface ProfileWarnings {
   /** These profiles' installed extensions are unknown because a list could not be read. A
