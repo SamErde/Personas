@@ -32,3 +32,15 @@ it.each([
   },{});
   expect(result).toBe(effective);
 });
+
+it('rejects disagreeing configured and shell-resolved Documents locations', async () => {
+  let count = 0;
+  const result = await readRegistryDocuments('reg.exe', async (_exe, args) => {
+    const value = count++ === 0 ? 'D:\\\\Redirected' : 'C:\\\\Users\\\\me\\\\Documents';
+    const bytes = Buffer.from('\uFEFFWindows Registry Editor Version 5.00\r\n[' + args[1] + ']\r\n"Personal"="' + value + '"\r\n', 'utf16le');
+    await fs.writeFile(args[2]!, bytes, {flag:'wx'});
+    return '';
+  }, {});
+  expect(count).toBe(2);
+  expect(result).toBeUndefined();
+});
