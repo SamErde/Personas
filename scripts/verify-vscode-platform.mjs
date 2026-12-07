@@ -995,30 +995,34 @@ async function settleExtensionCleanup(label, executable, env, layout, observedFi
   return { workbenchLaunched: true, before, after };
 }
 
-async function fetchExactBuildSource(sourceUrl, label) {
+function sourceRetryDelay(response, attempt) {
+  const retryAfter = response.headers.get('retry-after');
+  const seconds = retryAfter === null ? NaN : Number(retryAfter);
+  const serverDelay = Number.isFinite(seconds) && seconds >= 0
+    ? seconds * 1000 : retryAfter === null ? 0 : Date.parse(retryAfter) - Date.now();
+  const backoff = 10_000 * 2 ** (attempt - 1);
+  return Math.min(60_000, Math.max(backoff, Number.isFinite(serverDelay) ? serverDelay : 0));
+}
+
+async function fetchExactBuildSource(request, label) {
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await fetch(sourceUrl, { signal: AbortSignal.timeout(30_000) });
+    const response = await request(AbortSignal.timeout(30_000));
     if (response.ok) return response.text();
     const status = response.status;
     if (status !== 429 || attempt === maxAttempts) {
       assert.fail(`cannot read exact-build VS Code ${label}: HTTP ${status} after ${attempt} attempt(s)`);
     }
-    const retryAfter = response.headers.get('retry-after');
-    const seconds = retryAfter === null ? NaN : Number(retryAfter);
-    const serverDelay = Number.isFinite(seconds) && seconds >= 0
-      ? seconds * 1000 : retryAfter === null ? 0 : Date.parse(retryAfter) - Date.now();
-    const backoff = 10_000 * 2 ** (attempt - 1);
-    const waitMs = Math.min(60_000, Math.max(backoff, Number.isFinite(serverDelay) ? serverDelay : 0));
+    const waitMs = sourceRetryDelay(response, attempt);
     if (response.body) await response.body.cancel().catch(() => undefined);
-    await delay(waitMs + Math.random() * 500);
+    await delay(waitMs);
   }
   assert.fail(`cannot read exact-build VS Code ${label}`);
 }
 
 async function inspectObsoleteSource(commit) {
   const sourceUrl = `https://raw.githubusercontent.com/microsoft/vscode/${commit}/src/vs/platform/extensionManagement/node/extensionManagementService.ts`;
-  const source = await fetchExactBuildSource(sourceUrl, 'source');
+  const source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal }), 'source');
   const lines = source.split('\n');
   const typedDictionaryLine = lineNumber(lines, 'Queue<IStringDictionary<boolean>>');
   const obsoleteResourceLine = lineNumber(lines, "userExtensionsLocation, '.obsolete'");
@@ -1042,7 +1046,7 @@ async function inspectObsoleteSource(commit) {
 
 async function inspectFolderKeySource(commit) {
   const sourceUrl = `https://raw.githubusercontent.com/microsoft/vscode/${commit}/src/vs/platform/extensionManagement/common/extensionManagementUtil.ts`;
-  const source = await fetchExactBuildSource(sourceUrl, 'folder-key source');
+  const source = await fetchExactBuildSource((signal) => fetch(sourceUrl, { signal }), 'folder-key source');
   const lines = source.split('\n');
   const optionalSuffixRegexLine = lineNumber(lines, 'const ExtensionKeyRegex = ');
   const parsedTargetLine = lineNumber(lines, 'matches[4] as TargetPlatform || undefined');
