@@ -168,7 +168,7 @@ async function runProbe(context: vscode.ExtensionContext): Promise<void> {
   // The destination is inside a newly created private directory; wx prevents replacement.
   // eslint-disable-next-line security/detect-non-literal-fs-filename
   await fs.writeFile(path.join(outputDirectory, 'observation.json'), JSON.stringify(result, null, 2), {flag:'wx',mode:0o600});
-  void vscode.window.showInformationMessage('Personas WSL probe wrote its observation file.');
+  void vscode.window.showInformationMessage(`Personas WSL probe wrote ${outputDirectory}/observation.json`);
 }
 
 // Development-host probe only. It has no create, reveal, delete, or watch action.
