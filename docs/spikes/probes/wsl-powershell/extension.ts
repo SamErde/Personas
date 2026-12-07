@@ -120,11 +120,19 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
 }
 
 async function observeCopyAndOpen(file: string, rootDevice: number, result: Record<string, unknown>): Promise<void> {
+  if (['ms-vscode.PowerShell', 'ms-vscode.powershell-preview'].some(id => vscode.extensions.getExtension(id))) {
+    throw new Error('Disable stable and preview PowerShell extensions in this WSL test window');
+  }
   try {
-    await vscode.env.clipboard.writeText(file);
-    result.copiedPathMatches = await vscode.env.clipboard.readText() === file;
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    result.copiedPathMatchesAfterDelay = await vscode.env.clipboard.readText() === file;
+    const previous = await vscode.env.clipboard.readText();
+    if (previous === file) {
+      result.clipboardPreflight = 'already-matched';
+    } else {
+      await vscode.env.clipboard.writeText(file);
+      result.copiedPathMatches = await vscode.env.clipboard.readText() === file;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      result.copiedPathMatchesAfterDelay = await vscode.env.clipboard.readText() === file;
+    }
   } catch (error) {
     result.clipboardError = String(error);
   }
@@ -143,6 +151,12 @@ async function observeCopyAndOpen(file: string, rootDevice: number, result: Reco
 
 async function runProbe(context: vscode.ExtensionContext): Promise<void> {
   const user = os.userInfo();
+  try {
+    requireWslHost(context, user);
+  } catch (error) {
+    void vscode.window.showErrorMessage(`Personas WSL probe stopped: ${String(error)}`);
+    return;
+  }
   const result: Record<string, unknown> = {
     time: new Date().toISOString(),
     extensionHost: context.extension.extensionKind === vscode.ExtensionKind.Workspace ? 'workspace' : 'ui',
@@ -158,7 +172,6 @@ async function runProbe(context: vscode.ExtensionContext): Promise<void> {
       .get<boolean>('allowRuntimeDiscovery', true),
   };
   try {
-    requireWslHost(context, user);
     const rootDevice = (await fs.stat('/')).dev;
     await observeCopyAndOpen(await observeInventory(user, rootDevice, result), rootDevice, result);
   } catch (error) {

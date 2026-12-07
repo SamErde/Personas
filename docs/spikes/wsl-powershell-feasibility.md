@@ -8,14 +8,14 @@ The development-only probe in [`probes/wsl-powershell`](probes/wsl-powershell) d
 
 | Check | Direct observation |
 | --- | --- |
-| Extension placement | `context.extension.extensionKind = Workspace`, `vscode.env.remoteName = wsl`, `process.platform = linux`, `context.extensionUri = file:///tmp/personas-issue-182-probe`; the effective `personas.powerShellProfiles.allowRuntimeDiscovery` setting was `true` |
+| Extension placement | `context.extension.extensionKind = Workspace`, `vscode.env.remoteName = wsl`, `process.platform = linux`, `context.extensionUri = file:///tmp/personas-issue-182-probe`; the effective `personas.powerShellProfiles.allowRuntimeDiscovery` setting in the latest run was `false` |
 | Connected user | WSL 2 kernel `6.18.58.1-microsoft-standard-WSL2`, UID `1000`, passwd home and `HOME` both `/home/samerde` |
 | PowerShell | Linux candidate `/opt/microsoft/powershell/7/pwsh`; reported `$PSHOME = /opt/microsoft/powershell/7` and `$PROFILE.CurrentUserAllHosts = /home/samerde/.config/powershell/profile.ps1`; the full profile path matched the built All Hosts row |
 | Inventory | Six rows for that installation; the existing current-user All Hosts file was found at the reported path; no Windows profile path appeared |
 | Open existing | `openTextDocument(Uri.file(...))` and `showTextDocument` succeeded. In the remote extension host, the document and plain-text tab URI were `file:///home/samerde/.config/powershell/profile.ps1`; one matching open document and one matching plain-text tab were observed. The local UI's URI representation and possible UNC aliases were not captured, so duplicate detection is unverified. |
-| Copy path | `vscode.env.clipboard.writeText(path)` resolved, but immediate and one-second `readText()` comparisons both failed. A separate Windows clipboard read found length zero. The cause was not isolated; copy-path is **unproven**. |
+| Copy path | In earlier runs, `vscode.env.clipboard.writeText(path)` resolved, but immediate and one-second `readText()` comparisons both failed; a separate Windows clipboard read found length zero. In the latest run the clipboard already contained the path, so the probe skipped the write proof and recorded `clipboardPreflight = already-matched`. Copy-path is **unproven**. |
 
-The first launch supplied a development path from Windows and did not activate the probe. Starting the development extension from the WSL side with a WSL-local path activated it in the remote extension host. The observations above were reproduced after the launcher, home, file-device, file-type, and candidate-selection checks at 2026-12-07 12:49 UTC. The latest output was read from the private `/tmp/personas-issue-182-gfhVjx/observation.json` in that WSL instance. The research query ran directly regardless of the product's runtime-discovery setting; the recorded effective setting was `true`.
+The first launch supplied a development path from Windows and did not activate the probe. Starting the development extension from the WSL side with a WSL-local path activated it in the remote extension host. The observations above were reproduced with stable and preview PowerShell extensions disabled in the test window at 2026-12-07 14:08 UTC. The latest output was read from the private `/tmp/personas-issue-182-ZjaZin/observation.json` in that WSL instance. The research query ran directly regardless of the product's runtime-discovery setting; the latest recorded effective setting was `false`.
 
 ## Design result and remaining gates
 
