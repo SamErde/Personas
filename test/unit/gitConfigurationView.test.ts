@@ -399,26 +399,31 @@ it('refreshes when the active editor moves to another repository, not when it mo
 
   mock.activeFile = at('code', 'oss', 'c.ts');
   service.current = { name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git') };
-  service.result = snapshot(service.current);
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);
+});
 
-  // Switching to a non-text tab may clear the active text editor. Closing that tab does not
-  // necessarily produce another active-text-editor event.
-  mock.activeFile = undefined;
+it('refreshes when a non-text tab closes without another active-editor event', async () => {
+  mock.activeFile = at('code', 'work', 'a.ts');
   mock.tabOpen = true;
+  const { service, view } = setup();
+  await view.refresh();
+  vi.useFakeTimers();
+  service.inspect.mockClear();
+
+  // The non-text tab still has a tab but no active text editor.
+  mock.activeFile = undefined;
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
-  expect(service.inspect).toHaveBeenCalledTimes(1);
-  mock.activeFile = undefined;
+  expect(service.inspect).not.toHaveBeenCalled();
   mock.tabOpen = false;
   mock.otherTabOpen = true;
   service.current = undefined;
   service.result = snapshot(null);
   mock.tabsChanged();
   await vi.advanceTimersByTimeAsync(350);
-  expect(service.inspect).toHaveBeenCalledTimes(2);
+  expect(service.inspect).toHaveBeenCalledTimes(1);
   expect(service.inspect).toHaveBeenLastCalledWith([]);
 });
 
