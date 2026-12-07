@@ -2,6 +2,8 @@
 
 This is a development-only extension for #182. It imports Personas' existing PowerShell discovery and response validator, opens an existing regular current-user profile, and records clipboard and document-URI observations in a private `/tmp/personas-issue-182-*/observation.json` file. It has no create, delete, reveal, or watch action. It writes no profile file. Its direct `-NoProfile` query is research instrumentation and does not follow the product setting, which it records separately.
 
+Before launching PowerShell by path, the probe requires the launcher, engine assembly, and every installation-path ancestor from `/` down to be on the distribution filesystem, root-owned, and not writable by group or other users. This prevents an ordinary WSL user from replacing the checked executable before the bounded query starts. User-owned PowerShell installations are intentionally excluded from this probe.
+
 From the repository root, build `extension.js` with:
 
 ```sh

@@ -28,6 +28,27 @@ async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promi
   assert.equal((await fs.stat(file)).dev, rootDevice, 'Non-distribution filesystem rejected');
 }
 
+async function requireTrustedInstallationPath(file: string, rootDevice: number, directory: boolean): Promise<void> {
+  await requireUnlinkedLinuxPath(file, rootDevice);
+  let current = '/';
+  for (const segment of ['', ...file.split('/').filter(Boolean)]) {
+    current = path.join(current, segment);
+    // Check ancestors from the root down before trusting a child pathname for execution.
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    const metadata = await fs.open(current, O_PATH | fsConstants.O_NOFOLLOW);
+    try {
+      const inspected = await metadata.stat();
+      assert.equal(inspected.dev, rootDevice, 'PowerShell installation is off the distribution filesystem');
+      assert.equal(inspected.uid, 0, 'PowerShell installation has an untrusted owner');
+      assert.equal(inspected.mode & 0o022, 0, 'PowerShell installation is writable by an untrusted user');
+      assert.ok(current === file && !directory ? inspected.isFile() : inspected.isDirectory(),
+        'PowerShell installation has an unexpected file type or link');
+    } finally {
+      await metadata.close();
+    }
+  }
+}
+
 async function inspectLinuxDirectory(directory: string, rootDevice: number): Promise<'existing' | 'missing'> {
   assert.ok(safeLinuxPath(directory), 'Windows-mounted or non-Linux directory rejected');
   let current = '/';
@@ -98,9 +119,9 @@ function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<stri
 async function requireNativeInstallation(installation: Installation, rootDevice: number): Promise<void> {
   const home = installation.home ?? '';
   assert.equal(path.dirname(installation.executable), home, 'PowerShell launcher has no verified native installation home');
-  await requireUnlinkedLinuxPath(home, rootDevice);
-  await requireUnlinkedLinuxPath(installation.executable, rootDevice);
-  await requireUnlinkedLinuxPath(path.join(home, 'System.Management.Automation.dll'), rootDevice);
+  await requireTrustedInstallationPath(home, rootDevice, true);
+  await requireTrustedInstallationPath(path.join(home, 'System.Management.Automation.dll'), rootDevice, false);
+  await requireTrustedInstallationPath(installation.executable, rootDevice, false);
   // Pin the launcher before testing its header; a replaced FIFO cannot block this read.
   // eslint-disable-next-line security/detect-non-literal-fs-filename
   const metadata = await fs.open(installation.executable, O_PATH | fsConstants.O_NOFOLLOW);
