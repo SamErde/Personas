@@ -202,8 +202,8 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   result.installation = accepted.installation;
   result.probe = accepted.probe;
   result.rows = accepted.rows;
-  const existing = accepted.rows.find(row => row.state === 'existing' && row.scope === 'Current User'
-    && safeLinuxPath(row.path));
+  const existing = accepted.rows.find(row => [row.state === 'existing', row.scope === 'Current User',
+    safeLinuxPath(row.path)].every(Boolean));
   assert.ok(existing, 'No regular existing current-user profile for open proof');
   await requireUnlinkedLinuxPath(existing.path, rootDevice);
   return existing.path;
