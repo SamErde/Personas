@@ -80,6 +80,8 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
       vscode.window.tabGroups.onDidChangeTabs(event => {
         if (event.closed.length) this.schedule(false);
       }),
+      // Focus can move between groups while activeTextEditor stays undefined in both.
+      vscode.window.tabGroups.onDidChangeTabGroups(() => this.schedule(false)),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.schedule(true)),
     ];
     if (this.tree.visible) void this.refresh(true);

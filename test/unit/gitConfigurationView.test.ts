@@ -16,6 +16,7 @@ const mock = vi.hoisted(() => ({
   visibility: (() => undefined) as () => void,
   editorChanged: (() => undefined) as () => void,
   tabsChanged: (() => undefined) as () => void,
+  groupsChanged: (() => undefined) as () => void,
   watchers: [] as { base: string; pattern: string; disposed: boolean; fire(file: string): void }[],
 }));
 vi.mock('vscode', () => {
@@ -47,6 +48,10 @@ vi.mock('vscode', () => {
         get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }, { tabs: mock.otherTabOpen ? [{}] : [] }]; },
         onDidChangeTabs: (callback: (event: {closed: unknown[]}) => void) => {
           mock.tabsChanged = () => callback({closed: [{}]});
+          return { dispose: () => undefined };
+        },
+        onDidChangeTabGroups: (callback: () => void) => {
+          mock.groupsChanged = callback;
           return { dispose: () => undefined };
         },
       },
@@ -404,7 +409,10 @@ it('refreshes when the active editor moves to another repository, not when it mo
   expect(service.inspect).toHaveBeenCalledTimes(1);
 });
 
-it('refreshes when a non-text tab closes without another active-editor event', async () => {
+it.each([
+  ['closing a non-text tab', () => mock.tabsChanged()],
+  ['focusing an empty split', () => mock.groupsChanged()],
+])('refreshes after %s without another active-editor event', async (_label, changed) => {
   mock.activeFile = at('code', 'work', 'a.ts');
   mock.tabOpen = true;
   const { service, view } = setup();
@@ -421,7 +429,7 @@ it('refreshes when a non-text tab closes without another active-editor event', a
   mock.otherTabOpen = true;
   service.current = undefined;
   service.result = snapshot(null);
-  mock.tabsChanged();
+  changed();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);
   expect(service.inspect).toHaveBeenLastCalledWith([]);
