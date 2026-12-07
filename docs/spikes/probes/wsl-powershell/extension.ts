@@ -23,18 +23,20 @@ async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promi
   if ((await fs.stat(file)).dev !== rootDevice) throw new Error('Non-distribution filesystem rejected');
 }
 
-async function inspectWithoutFollowing(location: ProfileLocation): Promise<{path: string; scope: string; host: string; state: string}> {
+async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: number): Promise<{path: string; scope: string; host: string; state: string}> {
   if (!location.path) throw new Error('Unresolved profile row');
+  let stat: Awaited<ReturnType<typeof fs.lstat>>;
   try {
     // The parent is checked before this call; lstat does not follow the final link.
     // eslint-disable-next-line security/detect-non-literal-fs-filename
-    const stat = await fs.lstat(location.path);
-    return {path:location.path,scope:location.scope,host:location.host,
-      state:stat.isSymbolicLink() ? 'link-rejected' : stat.isFile() ? 'existing' : 'inaccessible'};
+    stat = await fs.lstat(location.path);
   } catch (error) {
     return {path:location.path,scope:location.scope,host:location.host,
       state:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'inaccessible'};
   }
+  if (stat.dev !== rootDevice) throw new Error('Profile file is on a non-distribution filesystem');
+  return {path:location.path,scope:location.scope,host:location.host,
+    state:stat.isSymbolicLink() ? 'link-rejected' : stat.isFile() ? 'existing' : 'inaccessible'};
 }
 
 function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<string>): void {
@@ -52,15 +54,33 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   const edition = editions.find(item => item.edition === 'PowerShell 7');
   const installation = edition?.installations[0];
   if (!edition || !installation) throw new Error('No supported Linux PowerShell installation');
+  if (!installation.home || path.dirname(installation.executable) !== installation.home) {
+    throw new Error('PowerShell launcher has no verified native installation home');
+  }
+  await requireUnlinkedLinuxPath(installation.home, rootDevice);
   await requireUnlinkedLinuxPath(installation.executable, rootDevice);
+  await requireUnlinkedLinuxPath(path.join(installation.home, 'System.Management.Automation.dll'), rootDevice);
+  const executable = await fs.open(installation.executable, 'r');
+  try {
+    const header = Buffer.alloc(4);
+    if ((await executable.read(header, 0, 4, 0)).bytesRead !== 4 || !header.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
+      throw new Error('PowerShell launcher is not a native Linux executable');
+    }
+  } finally {
+    await executable.close();
+  }
   const probe = await probeInstallation(installation, edition.edition);
+  if (probe.home !== installation.home) {
+    result.passiveHome = installation.home;
+    result.reportedHome = probe.home;
+    throw new Error('Passive and reported PowerShell homes differ');
+  }
   const expected = userProfileDirectory('linux', edition.edition, process.env, user.homedir);
   if (!expected || probe.userDirectory !== expected || edition.userDirectory !== expected) {
     throw new Error('Current-user profile path mismatch');
   }
   await requireUnlinkedLinuxPath(probe.home, rootDevice);
   await requireUnlinkedLinuxPath(expected, rootDevice);
-  installation.home = probe.home;
   edition.userDirectory = probe.userDirectory;
   edition.installations = [installation];
   const locations = buildProfileLocations('linux', [edition]);
@@ -68,7 +88,7 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
     if (!location.path) throw new Error('Unresolved profile row');
     await requireUnlinkedLinuxPath(path.dirname(location.path), rootDevice);
   }
-  const rows = await Promise.all(locations.map(inspectWithoutFollowing));
+  const rows = await Promise.all(locations.map(location => inspectWithoutFollowing(location, rootDevice)));
   const allHosts = rows.find(row => row.scope === 'Current User' && row.host === 'All Hosts');
   if (probe.userProfilePath !== allHosts?.path) throw new Error('Reported full profile path mismatch');
   result.installation = installation;
@@ -91,6 +111,7 @@ async function observeCopyAndOpen(file: string, rootDevice: number, result: Reco
     result.clipboardError = String(error);
   }
   await requireUnlinkedLinuxPath(file, rootDevice);
+  if (!(await fs.lstat(file)).isFile()) throw new Error('Profile is no longer a regular file');
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
   await vscode.window.showTextDocument(document, {preview:false});
   await new Promise(resolve => setTimeout(resolve, 500));
