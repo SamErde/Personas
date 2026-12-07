@@ -302,3 +302,24 @@ describe('section actions', () => {
     expect(all('.ps-row')).toHaveLength(0);
   });
 });
+
+it('limits WSL rows to verified Open and Copy Path actions', () => {
+  const data = inventory({
+    'Current User/Console': {state:'existing', actions:[], readOnly:true},
+    'Current User/All Hosts': {state:'existing', actions:['open', 'copy'], generation:4, readOnly:true},
+  });
+  data.wsl = true;
+  render(data);
+  const passive = rowFor('Current User/Console');
+  expect(passive.querySelector<HTMLButtonElement>('.ps-open')!.disabled).toBe(true);
+  expect(passive.querySelector('.ps-more')).toBeNull();
+  const verified = rowFor('Current User/All Hosts');
+  verified.querySelector<HTMLButtonElement>('.ps-open')!.click();
+  menuItem(verified, 'copy')!.click();
+  expect(menuItem(verified, 'reveal')).toBeNull();
+  expect(menuItem(verified, 'delete')).toBeNull();
+  expect(sent.map(({action, id, generation}) => [action, id, generation])).toEqual([
+    ['open', verified.dataset.psRow, 4],
+    ['copy', verified.dataset.psRow, 4],
+  ]);
+});

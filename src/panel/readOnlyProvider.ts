@@ -27,6 +27,7 @@ export class PersonasReadOnlyContentProvider implements vscode.TextDocumentConte
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     const render = uri.query === '' ? this.generated.get(uri.path) : undefined;
     if (render) return render();
+    if (vscode.env.remoteName) return '// Personas file previews are available in local desktop windows only.';
     // Fresh read on every invocation — no caching — so each onDidChange fire re-reads disk.
     // A live refresh can race a file that is mid-rewrite or just deleted (VS Code rewrites
     // manifests non-atomically at times), so a read failure renders a short placeholder in the

@@ -1,4 +1,5 @@
-import type * as vscode from 'vscode';
+import * as vscode from 'vscode';
+import * as os from 'node:os';
 import { PowerShellService } from '../powershell/service';
 import type { HostToPowerShellProfiles, PowerShellProfilesToHost } from '../protocol';
 import { PowerShellController } from './powerShellController';
@@ -15,7 +16,10 @@ export class PowerShellProfilesViewProvider implements vscode.WebviewViewProvide
   private readonly controller: PowerShellController;
 
   constructor(private readonly context: vscode.ExtensionContext, service = new PowerShellService()) {
-    this.controller = new PowerShellController((message) => this.post(message), service);
+    this.controller = new PowerShellController((message) => this.post(message), service, undefined, {
+      wsl2WorkspaceHost: vscode.env.remoteName === 'wsl' && process.platform === 'linux'
+        && context.extension.extensionKind === vscode.ExtensionKind.Workspace && os.release().toLowerCase().includes('wsl2'),
+    });
     context.subscriptions.push(this.controller);
   }
 

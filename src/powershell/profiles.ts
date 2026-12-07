@@ -29,8 +29,10 @@ export interface ProfileRow extends ProfileLocation {
   state: FileState;
   target?: string;
   detail?: string;
+  actions?: ProfileAction[];
+  generation?: number;
 }
-export interface PowerShellInventory { editions: EditionInfo[]; rows: ProfileRow[]; error?: string }
+export interface PowerShellInventory { editions: EditionInfo[]; rows: ProfileRow[]; error?: string; wsl?: boolean }
 export type ProfileAction = 'open' | 'delete' | 'copy' | 'reveal';
 
 export function buildProfileLocations(platform: string, editions: EditionInfo[]): ProfileLocation[] {

@@ -26,9 +26,16 @@ export const powerShellHelpDetail = [
  * where the platform shows one).
  */
 export async function showPowerShellHelp(): Promise<void> {
+  const detail = vscode.env.remoteName === 'wsl'
+    ? [
+      'Personas discovers profiles for the connected WSL 2 user.',
+      'Set "personas.powerShellProfiles.allowRuntimeDiscovery": true in User Settings JSON to verify paths. The probe starts native PowerShell with profiles disabled.',
+      'After verification, you can open an existing regular profile or copy its path. Use Refresh PowerShell Profiles to reread the inventory.',
+    ].join('\n\n')
+    : powerShellHelpDetail;
   const choice = await vscode.window.showInformationMessage(
     'PowerShell Profiles help',
-    { modal: true, detail: powerShellHelpDetail },
+    { modal: true, detail },
     openSettings,
     learnMore,
   );

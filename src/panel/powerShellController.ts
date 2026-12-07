@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
+import { discoverWslProfiles, inspectWslRow } from '../powershell/wsl';
 import { affectsProfile, changedIdentities, pathIdentities, profileWatchPlan } from '../powershell/watch';
 import * as path from 'node:path';
 import { PowerShellService } from '../powershell/service';
@@ -10,10 +11,15 @@ import type { HostToPowerShellProfiles, PowerShellAction } from '../protocol';
 function readPreferences(): PowerShellPreferences {
   const config = vscode.workspace.getConfiguration('personas.powerShellProfiles');
   return {
-    allowRuntimeDiscovery: config.get('allowRuntimeDiscovery', true),
+    allowRuntimeDiscovery: runtimeDiscoveryAllowed(config),
     includeWindowsPowerShell: config.get('includeWindowsPowerShell', true),
   };
 }
+function runtimeDiscoveryAllowed(config = vscode.workspace.getConfiguration('personas.powerShellProfiles')): boolean {
+  const enabled = config.get('allowRuntimeDiscovery', true);
+  return enabled && (!vscode.env.remoteName || config.inspect<boolean>('allowRuntimeDiscovery')?.globalValue === true);
+}
+
 /** Watcher events are best effort; a dropped one must not leave the view stale (#136). */
 const defaultReconcileMs = 5000;
 export class PowerShellController implements vscode.Disposable {
@@ -33,16 +39,20 @@ export class PowerShellController implements vscode.Disposable {
   private readonly reconcileMs: number;
   private readonly beforeWatchCommit?: () => Promise<void>;
   private lastInventory?: PowerShellInventory;
+  private readonly wsl: boolean;
+  private wslGeneration = 0;
+  private wslDevice?: number;
   constructor(
     private readonly post: (message: HostToPowerShellProfiles) => void,
     private readonly service = new PowerShellService(),
     private readonly confirmCreate: (file: string) => Promise<boolean> = async file =>
       await vscode.window.showInformationMessage('Create PowerShell profile?', {modal:true, detail:file}, 'Create and Open') === 'Create and Open',
-    options: {reconcileMs?: number; beforeWatchCommit?: () => Promise<void>} = {},
+    options: {reconcileMs?: number; beforeWatchCommit?: () => Promise<void>; wsl2WorkspaceHost?: boolean} = {},
   ) {
     this.reconcileMs = options.reconcileMs ?? defaultReconcileMs;
     this.beforeWatchCommit = options.beforeWatchCommit;
-    this.events = [
+    this.wsl = vscode.env.remoteName === 'wsl' && options.wsl2WorkspaceHost === true;
+    this.events = vscode.env.remoteName ? [] : [
       vscode.workspace.onDidSaveTextDocument(document => this.changed([document.uri])),
       vscode.workspace.onDidCreateFiles(event => this.changed(event.files, true)),
       vscode.workspace.onDidDeleteFiles(event => this.changed(event.files, true)),
@@ -60,6 +70,7 @@ export class PowerShellController implements vscode.Disposable {
     });
   }
   preferencesChanged(paint = true): void {
+    if (this.wsl) this.invalidateWslInventory();
     const preferences = readPreferences();
     this.service.setRuntimeDiscoveryAllowed(preferences.allowRuntimeDiscovery);
     this.service.setWindowsPowerShellIncluded(preferences.includeWindowsPowerShell);
@@ -74,10 +85,15 @@ export class PowerShellController implements vscode.Disposable {
     };
   }
   refresh(background = false, retryFailures = false): Promise<void> {
+    const generation = this.wsl ? this.invalidateWslInventory() : undefined;
     this.queue = this.queue.then(async () => {
       if (this.disposed || background && !this.active) return;
+      if (generation !== undefined) {
+        await this.refreshWsl(generation);
+        return;
+      }
       if (vscode.env.remoteName) {
-        this.lastInventory = {editions:[], rows:[], error:'PowerShell profiles support local desktop windows only.'};
+        this.lastInventory = {editions:[], rows:[], error:'PowerShell Profiles require a local desktop window or the Personas workspace extension in WSL 2.'};
         this.paintLastKnown();
         return;
       }
@@ -95,6 +111,29 @@ export class PowerShellController implements vscode.Disposable {
       }
     });
     return this.queue;
+  }
+  private invalidateWslInventory(): number {
+    const inventory = this.lastInventory;
+    if (inventory?.wsl) {
+      this.lastInventory = {...inventory, rows:inventory.rows.map(row => ({...row, actions:[], generation:undefined}))};
+    }
+    return ++this.wslGeneration;
+  }
+  private async refreshWsl(generation: number): Promise<void> {
+    const current = () => !this.disposed && generation === this.wslGeneration;
+    if (!current()) return;
+    try {
+      await discoverWslProfiles(generation, () => current() && runtimeDiscoveryAllowed(), (inventory, device) => {
+        if (!current()) return;
+        this.wslDevice = device;
+        this.lastInventory = inventory;
+        this.paintLastKnown();
+      });
+    } catch (error) {
+      if (!current()) return;
+      this.lastInventory = {editions:[], rows:[], error:String(error), wsl:true};
+      this.paintLastKnown();
+    }
   }
   private async finishSettlement(
     settled: Promise<PowerShellInventory | undefined>, generation: number,
@@ -119,7 +158,7 @@ export class PowerShellController implements vscode.Disposable {
   setActive(active: boolean): void {
     const activated = active && !this.active;
     this.active = active;
-    if (activated) this.startReconcile();
+    if (activated && !vscode.env.remoteName) this.startReconcile();
     if (!active) {
       this.stopReconcile();
       clearTimeout(this.timer);
@@ -234,7 +273,10 @@ export class PowerShellController implements vscode.Disposable {
     }
   }
   async handle(message: PowerShellAction): Promise<void> {
-    if (vscode.env.remoteName) return;
+    if (vscode.env.remoteName) {
+      if (this.wsl) await this.handleWsl(message);
+      return;
+    }
     try {
       if (message.action === 'openSettings') { await vscode.commands.executeCommand('personas.openSettings'); return; }
       if (message.action === 'refresh') { await this.refresh(false, true); return; }
@@ -303,6 +345,39 @@ export class PowerShellController implements vscode.Disposable {
     } catch (error) {
       void vscode.window.showErrorMessage('Personas: ' + String(error));
       await this.refresh();
+    }
+  }
+  private async handleWsl(message: PowerShellAction): Promise<void> {
+    if (this.disposed) return;
+    const {action, generation, id} = message;
+    if (action === 'refresh') return this.refresh();
+    if (action === 'openSettings') {
+      await vscode.commands.executeCommand('personas.openSettings');
+      return;
+    }
+    if (action !== 'open' && action !== 'copy') return;
+    const inventory = this.lastInventory;
+    const row = inventory?.rows.find(item => item.id === id);
+    const device = this.wslDevice;
+    const authorized = () => this.active && !this.disposed && inventory === this.lastInventory
+      && generation === this.wslGeneration && runtimeDiscoveryAllowed();
+    if (!row?.path || !row.actions?.includes(action) || device === undefined || !authorized()) return;
+    try {
+      const latest = await inspectWslRow(row, device);
+      if (!authorized()) return;
+      if (latest.state !== 'existing') throw new Error('The WSL profile is unavailable. Refresh and try again.');
+      if (action === 'copy') {
+        await vscode.env.clipboard.writeText(row.path);
+        return;
+      }
+      const uri = vscode.Uri.file(row.path);
+      const document = await vscode.workspace.openTextDocument(uri);
+      if (authorized() && document.uri.toString() === uri.toString()) {
+        await vscode.window.showTextDocument(document, {preview:false});
+      }
+    } catch (error) {
+      void vscode.window.showErrorMessage('Personas: ' + String(error));
+      if (authorized()) await this.refresh();
     }
   }
   dispose(): void {

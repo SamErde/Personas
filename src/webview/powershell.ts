@@ -14,8 +14,8 @@ type Action = PowerShellAction['action'];
  */
 
 let post: Send | undefined;
-function dispatch(action: Action, id?: string): void {
-  post?.({ type: 'powerShellAction', action, id });
+function dispatch(action: Action, id?: string, generation?: number): void {
+  post?.({ type: 'powerShellAction', action, id, ...(generation === undefined ? {} : {generation}) });
 }
 
 /** Outlines drawn for this view on a 16-pixel grid. Strokes take the current text color. */
@@ -66,9 +66,10 @@ export function renderPowerShell(inventory: PowerShellInventory, send: Send, all
     root.append(el('p', 'ps-message', inventory.error));
   } else {
     for (const edition of inventory.editions) {
-      root.append(renderEdition(edition, inventory.rows.filter(row => row.edition === edition.edition), allowRuntimeDiscovery));
+      root.append(renderEdition(edition, inventory.rows.filter(row => row.edition === edition.edition), allowRuntimeDiscovery && !inventory.wsl));
     }
-    if (!allowRuntimeDiscovery) root.querySelector('.ps-unresolved')?.after(runtimeDiscoveryNotice());
+    if (inventory.wsl && !allowRuntimeDiscovery) root.append(runtimeDiscoveryNotice());
+    else if (!allowRuntimeDiscovery) root.querySelector('.ps-unresolved')?.after(runtimeDiscoveryNotice());
   }
   restoreInteraction();
 }
@@ -137,12 +138,13 @@ function unresolvedInstallations(edition: EditionInfo): Installation[] {
  */
 function renderNotices(edition: EditionInfo, names: Map<string, string>, allowRuntimeDiscovery: boolean): HTMLElement[] {
   const pending = unresolvedInstallations(edition);
-  if (!pending.length) {
-    return edition.reason ? [note(edition.reason, edition.reason, edition.installations.length > 0)] : [];
-  }
+
   if (edition.resolving) {
     return [note('Resolving profile locations…',
       'Personas is resolving the detected edition’s canonical profile paths in the background.', false)];
+  }
+  if (!pending.length) {
+    return edition.reason ? [note(edition.reason, edition.reason, edition.installations.length > 0)] : [];
   }
   const allUsers = pending.some(installation => !installation.home);
   const summary = !edition.userDirectory
@@ -215,15 +217,15 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
   const item = el('li', 'ps-row');
   item.dataset.psRow = row.id;
   item.dataset.psState = row.state;
-  const creatable = row.state === 'missing' && !row.readOnly;
+  const creatable = !row.actions && row.state === 'missing' && !row.readOnly;
   // The installation leads, so that it is the part that survives truncation in a narrow sidebar.
   const scope = installationName ? `${installationName} · ${row.scope}` : row.scope;
   const what = `the ${row.host} PowerShell profile (${scope}, ${row.edition})`;
-  const status = row.state === 'missing' ? (row.readOnly ? 'Not created; this location is read-only' : '') : stateLabels[row.state];
+  const status = row.actions && !row.actions.length && row.state === 'existing' ? 'Path unverified' : row.state === 'missing' ? (row.readOnly ? 'Not created; this location is read-only' : '') : stateLabels[row.state];
 
-  const open = button('ps-open', 'open', () => dispatch('open', row.id));
+  const open = button('ps-open', 'open', () => dispatch('open', row.id, row.generation));
   open.dataset.psNav = '';
-  open.disabled = !(row.state === 'existing' || creatable);
+  open.disabled = !(row.actions?.includes('open') ?? (row.state === 'existing' || creatable));
   open.setAttribute('aria-label', open.disabled ? `${status}: ${what}` : `${creatable ? 'Create and open' : 'Open'} ${what}`);
   open.append(
     icon(row.state === 'missing' && row.readOnly ? 'lock' : stateIcons[row.state]),
@@ -238,7 +240,7 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
   if (tags.length) open.append(el('span', 'ps-tag', tags.join(' · ')));
   item.title = rowTooltip(row, open.disabled ? status : creatable ? 'Create and open this PowerShell profile' : 'Open this PowerShell profile');
   item.append(open);
-  if (!row.path) {
+  if (!row.path || row.actions && !row.actions.includes('copy')) {
     item.classList.add('ps-inert');
     return item;
   }
@@ -258,14 +260,15 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
       // Hand focus back to the row before the menu disappears, so the next redraw can keep it there.
       more.focus({ preventScroll: true });
       closeMenu(item);
-      dispatch(action, row.id);
+      dispatch(action, row.id, row.generation);
     });
     result.textContent = label;
     result.setAttribute('role', 'menuitem');
     return result;
   };
-  menu.append(menuItem('Copy Path', 'copy'), menuItem('Reveal in File Manager', 'reveal'));
-  if ((row.state === 'existing' || row.state === 'brokenLink') && !row.readOnly) {
+  menu.append(menuItem('Copy Path', 'copy'));
+  if (!row.actions) menu.append(menuItem('Reveal in File Manager', 'reveal'));
+  if ((row.state === 'existing' || row.state === 'brokenLink') && !row.readOnly && !row.actions) {
     const remove = menuItem('Delete PowerShell Profile…', 'delete');
     // Link-only Trash behavior is not guaranteed by VS Code's public API.
     if (row.target) {

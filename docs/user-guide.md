@@ -151,11 +151,20 @@ The PowerShell Profiles view lists the PowerShell profile scripts that exist, gr
 
 **Help.** The **?** in the view's title bar opens a help dialog. Its **Open PowerShell Settings** button shows the PowerShell Profiles settings, and **Profiles on Microsoft Learn** explains profiles and their load order.
 
-**Current limits.** The view works in local desktop windows only. Preview discovery covers the
-Windows `Program Files\PowerShell\7-preview` installer and `pwsh-preview.exe` app alias,
-the macOS `/usr/local/bin/pwsh-preview` launcher, and the Linux `/usr/bin/pwsh-preview` launcher.
-It does not search PATH or custom installation folders. Support in a WSL 2 Remote window is a
-[research item](https://github.com/SamErde/Personas/issues/182), not a committed feature.
+**WSL 2 Remote windows.** The [read-only WSL implementation](plans/issue-182-wsl-implementation.md)
+runs when Personas is installed in the connected WSL distribution. Home lists profiles for that
+distribution's Linux user. Use **Refresh PowerShell Profiles** to read the inventory again.
+Set `"personas.powerShellProfiles.allowRuntimeDiscovery": true` in User Settings JSON to verify the paths and open an
+existing profile. Until verification succeeds, the inventory shows paths without actions.
+Opening an existing profile uses VS Code's remote editor. **Copy Path** puts the Linux path
+on the Windows clipboard. Creating, revealing, watching, and moving profiles to Trash are
+unavailable in WSL, as are actions on symlinked or mounted profile paths.
+
+**Installation discovery.** Preview discovery covers the Windows
+`Program Files\PowerShell\7-preview` installer and `pwsh-preview.exe` app alias, the macOS
+`/usr/local/bin/pwsh-preview` launcher, and the Linux `/usr/bin/pwsh-preview` launcher.
+WSL actions require a standard system-owned native PowerShell installation. Personas does
+not search PATH or custom installation folders.
 
 ## Git Configuration
 
@@ -211,7 +220,7 @@ The design decisions behind this are recorded as [architecture decision records]
 
 ## Troubleshooting
 
-- **"Personas can't manage profiles in this environment."** Personas manages only the local desktop VS Code install it runs in. Remote windows (SSH, WSL, dev containers) and VS Code for the Web aren't supported.
+- **"Personas can't manage profiles in this environment."** Personas manages only the local desktop VS Code install it runs in. VS Code Profiles and the Extension Matrix are unavailable in remote windows and VS Code for the Web.
 - **A cell shows `?`.** That profile's extension list couldn't be read. Check the warnings in the VS Code Profiles view, then select **Refresh**.
 - **"Running in a development host — Personas manages the install it runs in; run from an installed build."** You're running Personas from source with F5. Install the packaged VSIX instead (see the [build guide](local-build-test-and-release.md)).
 - **An extension shows its ID instead of its name.** Some extensions use a translated display name, which Personas doesn't look up yet.
