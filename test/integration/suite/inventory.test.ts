@@ -405,7 +405,10 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       // Refocus the fixture after opening the contributed view. Headless workbenches can otherwise
       // report no active editor while the view takes focus, making the repository lookup race.
       await vscode.window.showTextDocument(vscode.Uri.file(file));
-      await vscode.commands.executeCommand('personas.gitConfiguration.refresh');
+      await waitFor(
+        () => comparableFsPath(vscode.window.activeTextEditor?.document.uri.fsPath ?? '') === comparableFsPath(file),
+        'Git fixture editor did not become active',
+      );
       await vscode.commands.executeCommand('personas.gitConfiguration.showEffective');
 
       const effective = vscode.window.activeTextEditor!.document;
