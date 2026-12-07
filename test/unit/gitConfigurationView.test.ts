@@ -148,6 +148,12 @@ function setup(result: GitConfigResult = snapshot()) {
   return { service, view };
 }
 
+function deferNextInspection(service: ReturnType<typeof setup>['service']): (result: GitConfigResult) => void {
+  let resume: (result: GitConfigResult) => void = () => undefined;
+  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { resume = resolve; }));
+  return (result) => resume(result);
+}
+
 /** The rows as the user reads them: label, description, and whether the row has an open button. */
 function rows(view: GitConfigurationView, parent?: GitNode): unknown[] {
   return view.getChildren(parent).map((node) => {
@@ -319,8 +325,7 @@ it('keeps a change that arrives while a read is under way', async () => {
   await view.refresh();
   vi.useFakeTimers();
   service.inspect.mockClear();
-  let finish: (result: GitConfigResult) => void = () => undefined;
-  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { finish = resolve; }));
+  const finish = deferNextInspection(service);
 
   const reading = view.refresh();
   await vi.advanceTimersByTimeAsync(0);
@@ -337,8 +342,7 @@ it('keeps the foreground command file while an earlier read and editor transitio
   const { service, view } = setup(snapshot(null));
   await view.refresh();
   service.inspect.mockClear();
-  let finish: (result: GitConfigResult) => void = () => undefined;
-  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { finish = resolve; }));
+  const finish = deferNextInspection(service);
 
   const earlier = view.refresh(true);
   await vi.waitFor(() => expect(service.inspect).toHaveBeenCalledTimes(1));
