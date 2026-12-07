@@ -188,14 +188,20 @@ function renderResolve(installation: Installation, name: string | undefined): HT
 /** The shortest name that tells one edition's installations apart: the first path segment that differs. */
 function installationNames(installations: Installation[]): Map<string, string> {
   const names = new Map<string, string>();
-  if (installations.length < 2) return names;
+  if (installations.length < 2) {
+    for (const installation of installations) if (installation.channel) names.set(installation.id, installation.channel);
+    return names;
+  }
   const locations = installations.map(installation => installation.home ?? installation.executable);
   const segments = locations.map(location => location.split(/[\\/]+/).filter(Boolean));
   const index = segments[0]?.findIndex((segment, position) => segments.some(other => other[position] !== segment)) ?? -1;
   const short = segments.map(parts => parts[index]);
   const distinct = short.every((name, position) => name && short.indexOf(name) === position);
   installations.forEach((installation, position) => {
-    names.set(installation.id, (distinct ? short[position] : undefined) ?? locations[position] ?? installation.id);
+    const fallback = locations.at(position) ?? installation.id;
+    const location = distinct ? short.at(position) ?? fallback : fallback;
+    names.set(installation.id, installation.channel && !/preview/i.test(location)
+      ? `${installation.channel} · ${location}` : location);
   });
   return names;
 }

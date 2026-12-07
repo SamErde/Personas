@@ -129,6 +129,7 @@ If any profile's extension list, or VS Code's record of obsolete versions, can't
 The PowerShell Profiles view lists the PowerShell profile scripts that exist, grouped by edition and labeled by host and scope, in the order PowerShell loads them.
 
 - PowerShell 7 is supported on Windows, macOS, and Linux. Windows PowerShell and ISE rows appear only on Windows.
+- Standard PowerShell Preview installations appear in the PowerShell 7 group with a Preview label. Stable and Preview share the current-user rows; each installation root has its own all-users rows.
 - Locations that have no script yet fold into one collapsed line per edition.
 - Current-user files are listed once per edition, while separate installations have their own all-users paths.
 
@@ -148,8 +149,10 @@ The PowerShell Profiles view lists the PowerShell profile scripts that exist, gr
 
 **Help.** The **?** in the view's title bar opens a help dialog. Its **Open PowerShell Settings** button shows the PowerShell Profiles settings, and **Profiles on Microsoft Learn** explains profiles and their load order.
 
-**Current limits.** The view works in local desktop windows only. Standard PowerShell Preview
-installations aren't discovered yet. Support in a WSL 2 Remote window is a
+**Current limits.** The view works in local desktop windows only. Preview discovery covers the
+Windows `Program Files\PowerShell\7-preview` installer and `pwsh-preview.exe` app alias,
+the macOS `/usr/local/bin/pwsh-preview` launcher, and the Linux `/usr/bin/pwsh-preview` launcher.
+It does not search PATH or custom installation folders. Support in a WSL 2 Remote window is a
 [research item](https://github.com/SamErde/Personas/issues/182), not a committed feature.
 
 ## Git Configuration

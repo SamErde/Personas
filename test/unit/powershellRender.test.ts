@@ -284,6 +284,17 @@ describe('section actions', () => {
     expect(all('.ps-folded .ps-description').map(description => description.textContent)).toContain('usr · All Users');
   });
 
+  it('labels Preview when it is the only PowerShell 7 installation', () => {
+    const previewHome='/opt/microsoft/powershell/7-preview';
+    const preview: EditionInfo={
+      edition:'PowerShell 7',userDirectory:user,
+      installations:[{id:previewHome,executable:`${previewHome}/pwsh`,home:previewHome,channel:'Preview'}],
+    };
+    render(inventory({},[preview]));
+    expect(all('.ps-folded .ps-description').map(element=>element.textContent)).toContain('Preview · All Users');
+    expect(one('.ps-folded .ps-row').title).toContain(`Installation: ${previewHome}`);
+  });
+
   it('renders the error for remote windows in place of the list', () => {
     render({ editions: [], rows: [], error: 'PowerShell profiles support local desktop windows only.' });
 
