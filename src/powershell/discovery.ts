@@ -94,6 +94,9 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
     if (platform === 'darwin') add('/usr/local/bin/pwsh-preview', 'PowerShell 7', 'Preview');
     if (platform === 'linux') add('/usr/bin/pwsh-preview', 'PowerShell 7', 'Preview');
   }
+  const candidateKey = (file: string) => platform === 'win32' ? path.win32.normalize(file).toLowerCase() : file;
+  const previewLaunchers = new Set(candidates.filter(candidate => candidate.channel === 'Preview')
+    .map(candidate => candidateKey(candidate.executable)));
   const found = new Map<Edition, Installation[]>();
   for (const candidate of candidates) {
     const errors = errorsFor(candidate.edition);
@@ -103,7 +106,9 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
     // A stable launcher pointing at Preview must not register it as stable. A Preview
     // launcher pointing at a known stable root must not register it as Preview.
     const previewRoot = isPreviewInstallation(actual);
-    if (candidate.channel === 'Preview' ? isStablePowerShell7Installation(actual) : previewRoot) continue;
+    if (candidate.channel === 'Preview'
+      ? isStablePowerShell7Installation(actual)
+      : previewRoot || previewLaunchers.has(candidateKey(actual))) continue;
     const unresolvedPreview = candidate.channel === 'Preview' && !previewRoot;
     const directory = path.dirname(actual);
     // The assembly check tells a real PowerShell 7 home from a shim. Windows PowerShell keeps that
@@ -113,7 +118,10 @@ export async function discoverPowerShell(io: DiscoveryIo = fs, includeWindowsPow
     const installation: Installation = {
       // An alias stays the launcher: its target sits in a versioned package folder that every update replaces.
       id: psHome ?? (unresolvedPreview ? candidate.executable : actual),
-      executable: unresolvedPreview || located !== candidate.executable ? candidate.executable : actual, home: psHome,
+      executable: unresolvedPreview || located !== candidate.executable
+        || (candidate.channel === 'Preview' && platform === 'win32' && /[\\/]Microsoft[\\/]WindowsApps[\\/]/i.test(candidate.executable))
+        ? candidate.executable : actual,
+      home: psHome,
       readOnly: /[\\/]WindowsApps[\\/]/i.test(actual),
       ...(candidate.channel ? {channel: candidate.channel} : {}),
     };
@@ -158,14 +166,14 @@ export async function probeInstallation(installation: Installation, edition: Edi
   ]);
   const output = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
   const [home, user, major, preview] = powerShellOutputStrings(output);
-  const expectedMajor: Record<Edition, string> = {'PowerShell 7':'7', 'Windows PowerShell':'5'};
+  const expectedMajor = edition === 'PowerShell 7' ? '7' : '5';
   const dialect = probePathDialects[Number(fullyQualifiedWindowsPath(installation.executable))]!;
   if (![
     dialect.isAbsolute(home), dialect.isAbsolute(user),
     !home.includes('\0'), !user.includes('\0'),
     [dialect.questionMarkAllowed,!home.includes('?')].some(Boolean),
     [dialect.questionMarkAllowed,!user.includes('?')].some(Boolean),
-    major === expectedMajor[edition], installation.channel === 'Preview' ? !!preview : !preview,
+    major === expectedMajor, installation.channel === 'Preview' ? !!preview : !preview,
   ].every(Boolean)) {
     throw new Error('PowerShell returned unsupported or unresolved profile paths');
   }
@@ -231,6 +239,12 @@ export function isPreviewInstallation(executable: string): boolean {
 
 function isStablePowerShell7Installation(executable: string): boolean {
   const normalized = executable.replace(/\\/g, '/');
-  return /(?:^|\/)powershell\/7(?:\.\d+)*\//i.test(normalized)
-    || /(?:^|\/)WindowsApps\/Microsoft\.PowerShell_/i.test(normalized);
+  if (/(?:^|\/)WindowsApps\/Microsoft\.PowerShell_/i.test(normalized)) return true;
+  const segments = normalized.split('/');
+  return segments.some((segment, index) => {
+    if (segment.toLowerCase() !== 'powershell') return false;
+    const version = segments.at(index + 1);
+    return !!version && version.split('.').every((part, position) =>
+      position === 0 ? part === '7' : part.length > 0 && [...part].every(character => character >= '0' && character <= '9'));
+  });
 }

@@ -198,7 +198,8 @@ function installationNames(installations: Installation[]): Map<string, string> {
   const short = segments.map(parts => parts[index]);
   const distinct = short.every((name, position) => name && short.indexOf(name) === position);
   installations.forEach((installation, position) => {
-    const location = (distinct ? short[position] : undefined) ?? locations[position] ?? installation.id;
+    const fallback = locations.at(position) ?? installation.id;
+    const location = distinct ? short.at(position) ?? fallback : fallback;
     names.set(installation.id, installation.channel && !/preview/i.test(location)
       ? `${installation.channel} · ${location}` : location);
   });

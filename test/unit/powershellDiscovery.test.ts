@@ -112,7 +112,7 @@ it.each([
   ['darwin','PKG launcher','/usr/local/bin/pwsh-preview','/usr/local/microsoft/powershell/7-preview/pwsh','/usr/local/microsoft/powershell/7-preview',false],
   ['linux','package launcher','/usr/bin/pwsh-preview','/opt/microsoft/powershell/7-preview/pwsh','/opt/microsoft/powershell/7-preview',false],
 ] as const)('discovers bounded Preview %s %s',async(platformName,_kind,launcher,target,root,readOnly)=>{
-  const normalize=(file:unknown)=>String(file).replaceAll('\\','/');
+  const normalize=(file:unknown)=>String(file).replace(/\\/g,'/');
   const platform=vi.spyOn(process,'platform','get').mockReturnValue(platformName);
   vi.stubEnv('ProgramFiles','X:\\Program Files'); vi.stubEnv('ProgramFiles(x86)','');
   vi.stubEnv('LOCALAPPDATA','X:\\Local'); vi.stubEnv('SystemRoot','');
@@ -152,6 +152,23 @@ it('keeps unresolved bounded Preview launchers for the probe but excludes a know
     expect(unfamiliar[0]?.installations).toEqual([{id:launcher,executable:launcher,home:undefined,readOnly:false,channel:'Preview'}]);
     const linked=await discoverPowerShell({...io,realpath:async file=>file===launcher?'/opt/microsoft/powershell/7/pwsh' as never:String(file) as never});
     expect(linked[0]?.installations).toEqual([]);
+  } finally {platform.mockRestore();}
+});
+
+it('does not let a stable launcher claim a bounded Preview launcher before deduplication',async()=>{
+  const platform=vi.spyOn(process,'platform','get').mockReturnValue('linux');
+  try {
+    const stable='/usr/bin/pwsh',preview='/usr/bin/pwsh-preview';
+    const editions=await discoverPowerShell({...fs,
+      stat:async file=>{
+        if(file===stable || file===preview) return {isFile:()=>true} as never;
+        throw Object.assign(new Error('missing'),{code:'ENOENT'});
+      },
+      realpath:async file=>file===stable?preview as never:String(file) as never,
+    });
+    expect(editions[0]?.installations).toEqual([{
+      id:preview,executable:preview,home:undefined,readOnly:false,channel:'Preview',
+    }]);
   } finally {platform.mockRestore();}
 });
 
@@ -222,9 +239,9 @@ it('uses the system folders as Windows PowerShell homes while a .NET tool shim s
 });
 
 /** Windows with only the Microsoft Store alias, which stat cannot follow (EACCES) but readlink can. */
-async function discoverThroughStoreAlias(target:string,targetFiles:string[]){
+async function discoverThroughStoreAlias(target:string,targetFiles:string[],aliasFile='pwsh.exe',readableAlias=false){
   const posix=(file:unknown)=>String(file).replaceAll('\\','/');
-  const alias='X:/Local/Microsoft/WindowsApps/pwsh.exe';
+  const alias='X:/Local/Microsoft/WindowsApps/'+aliasFile;
   const platform=vi.spyOn(process,'platform','get').mockReturnValue('win32');
   const home=vi.spyOn(os,'homedir').mockReturnValue('X:\\Users\\me');
   // No drive X: exists, so the Documents lookup cannot start reg.exe on any platform.
@@ -232,7 +249,10 @@ async function discoverThroughStoreAlias(target:string,targetFiles:string[]){
   try {
     const editions=await discoverPowerShell({...fs,readdir:async()=>[] as never,
       stat:async file=>{
-        if(posix(file)===alias) throw Object.assign(new Error('access denied'),{code:'EACCES'});
+        if(posix(file)===alias) {
+          if(readableAlias) return {isFile:()=>true} as never;
+          throw Object.assign(new Error('access denied'),{code:'EACCES'});
+        }
         if(targetFiles.includes(posix(file))) return {isFile:()=>true} as never;
         throw Object.assign(new Error('missing'),{code:'ENOENT'});
       },
@@ -240,10 +260,11 @@ async function discoverThroughStoreAlias(target:string,targetFiles:string[]){
         if(posix(file)===alias) return target as never;
         throw Object.assign(new Error('not a link'),{code:'EINVAL'});
       },
-      realpath:async file=>String(file) as never,
+      realpath:async file=>posix(file)===alias ? target as never : String(file) as never,
     });
     const seven=editions.find(edition=>edition.edition==='PowerShell 7');
-    return {alias,reason:seven?.reason,installations:seven?.installations.map(i=>[posix(i.executable),i.home&&posix(i.home),i.readOnly])};
+    return {alias,reason:seven?.reason,installations:seven?.installations.map(i=>[posix(i.executable),i.home&&posix(i.home),i.readOnly]),
+      details:seven?.installations.map(i=>({id:posix(i.id),executable:posix(i.executable),home:i.home&&posix(i.home),readOnly:i.readOnly,channel:i.channel}))};
   } finally {platform.mockRestore();home.mockRestore();vi.unstubAllEnvs();}
 }
 
@@ -265,4 +286,11 @@ it('handles stable, Preview, and unreadable Microsoft Store aliases',async()=>{
     expect(result.installations).toEqual([]);
     expect(result.reason).toContain('access denied');
   }
+});
+
+it('keeps the Preview app alias when stat and realpath both succeed',async()=>{
+  const packageRoot='X:/Program Files/WindowsApps/Microsoft.PowerShell.Preview_7.6_x64';
+  const result=await discoverThroughStoreAlias(packageRoot+'/pwsh.exe',
+    [packageRoot+'/pwsh.exe',packageRoot+'/System.Management.Automation.dll'],'pwsh-preview.exe',true);
+  expect(result.details).toEqual([{id:packageRoot,executable:result.alias,home:packageRoot,readOnly:true,channel:'Preview'}]);
 });

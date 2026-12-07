@@ -12,7 +12,8 @@ derive Preview candidates from the stable directory enumeration or from PATH.
 ## Discovery and validation
 
 - Preserve passive discovery and the current background probe. A stable candidate
-  resolving into a recognized Preview root is excluded. A Preview candidate
+  resolving into a recognized Preview root or one of the bounded Preview launchers
+  is excluded before installation deduplication. A Preview candidate
   resolving into a known stable root is excluded. When a bounded Preview launcher
   resolves to an unfamiliar target, or cannot be resolved passively, retain it
   with an unresolved home for the background probe. Do not guess a
@@ -25,7 +26,9 @@ derive Preview candidates from the stable directory enumeration or from PATH.
   starting PowerShell; their channel is the bounded candidate and resolved path,
   not a claim that CLIXML was checked on every refresh.
 - Keep the existing current-user rows once per PowerShell 7 edition. Give each
-  distinct installation root its own all-users rows. Label Preview in the
+  distinct installation root its own all-users rows. Reconcile homes after
+  probing so two launchers resolving to one root produce one all-users set,
+  preferring the Preview entry when the channels differ. Label Preview in the
   sidebar even when it is the only installation.
 - Preserve the app alias as the executable for runtime probing. Treat MSIX
   all-users locations as read-only.
