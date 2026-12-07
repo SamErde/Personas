@@ -279,5 +279,4 @@ async function runProbe(context: vscode.ExtensionContext): Promise<void> {
 // Development-host probe only. It has no create, reveal, delete, or watch action.
 export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.commands.registerCommand('personas.wslProbe.run', () => runProbe(context)));
-  void vscode.commands.executeCommand('personas.wslProbe.run');
 }
