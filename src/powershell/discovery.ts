@@ -159,7 +159,7 @@ const probePathDialects = [
   {isAbsolute:path.posix.isAbsolute, dirname:path.posix.dirname, questionMarkAllowed:true},
   {isAbsolute:fullyQualifiedWindowsPath, dirname:path.win32.dirname, questionMarkAllowed:false},
 ] as const;
-export async function probeInstallation(installation: Installation, edition: Edition, run = runFile): Promise<{ home: string; userDirectory: string }> {
+export async function probeInstallation(installation: Installation, edition: Edition, run = runFile): Promise<{ home: string; userDirectory: string; userProfilePath: string }> {
   const command = '[string]$PSHOME; [string]$PROFILE.CurrentUserAllHosts; [string]$PSVersionTable.PSVersion.Major; [string]$PSVersionTable.PSVersion.PreReleaseLabel';
   const bytes = await run(installation.executable, [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'XML', '-Command', command,
@@ -177,7 +177,7 @@ export async function probeInstallation(installation: Installation, edition: Edi
   ].every(Boolean)) {
     throw new Error('PowerShell returned unsupported or unresolved profile paths');
   }
-  return { home, userDirectory: dialect.dirname(user) };
+  return { home, userDirectory: dialect.dirname(user), userProfilePath: user };
 }
 
 const maxProbeOutput = 64 * 1024;
