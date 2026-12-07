@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
+import assert from 'node:assert/strict';
 import { discoverPowerShell, probeInstallation, userProfileDirectory } from '../../../../src/powershell/discovery';
 import { buildProfileLocations } from '../../../../src/powershell/profiles';
 import type { Installation, ProfileLocation } from '../../../../src/powershell/profiles';
@@ -16,19 +17,19 @@ function safeLinuxPath(value: string): boolean {
 }
 
 async function requireUnlinkedLinuxPath(file: string, rootDevice: number): Promise<void> {
-  if (!safeLinuxPath(file)) throw new Error('Windows-mounted or non-Linux path rejected');
+  assert.ok(safeLinuxPath(file), 'Windows-mounted or non-Linux path rejected');
   // The input is checked above and any symlink or redirected ancestor is rejected below.
   // eslint-disable-next-line security/detect-non-literal-fs-filename
   const resolved = await fs.realpath(file);
-  if (resolved !== file) throw new Error('Linked path or ancestor rejected');
+  assert.equal(resolved, file, 'Linked path or ancestor rejected');
   // WSL Windows-drive mounts retain a different device from the distribution root,
   // even when mounted outside /mnt or bind-mounted beneath the user home.
   // eslint-disable-next-line security/detect-non-literal-fs-filename
-  if ((await fs.stat(file)).dev !== rootDevice) throw new Error('Non-distribution filesystem rejected');
+  assert.equal((await fs.stat(file)).dev, rootDevice, 'Non-distribution filesystem rejected');
 }
 
 async function inspectLinuxDirectory(directory: string, rootDevice: number): Promise<'existing' | 'missing'> {
-  if (!safeLinuxPath(directory)) throw new Error('Windows-mounted or non-Linux directory rejected');
+  assert.ok(safeLinuxPath(directory), 'Windows-mounted or non-Linux directory rejected');
   let current = '/';
   for (const segment of directory.split('/').filter(Boolean)) {
     current = path.join(current, segment);
@@ -43,9 +44,8 @@ async function inspectLinuxDirectory(directory: string, rootDevice: number): Pro
     }
     try {
       const inspected = await metadata.stat();
-      if (!inspected.isDirectory() || inspected.dev !== rootDevice) {
-        throw new Error('Linked, non-directory, or non-distribution profile ancestor rejected');
-      }
+      assert.ok(inspected.isDirectory() && inspected.dev === rootDevice,
+        'Linked, non-directory, or non-distribution profile ancestor rejected');
     } finally {
       await metadata.close();
     }
@@ -66,7 +66,7 @@ async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: nu
   }
   try {
     const inspected = await metadata.stat();
-    if (inspected.dev !== rootDevice) throw new Error('Profile file is on a non-distribution filesystem');
+    assert.equal(inspected.dev, rootDevice, 'Profile file is on a non-distribution filesystem');
     if (inspected.isSymbolicLink()) return {...row,state:'link-rejected'};
     if (!inspected.isFile()) return {...row,state:'inaccessible'};
     try {
@@ -96,26 +96,25 @@ function requireWslHost(context: vscode.ExtensionContext, user: os.UserInfo<stri
 }
 
 async function requireNativeInstallation(installation: Installation, rootDevice: number): Promise<void> {
-  if (!installation.home || path.dirname(installation.executable) !== installation.home) {
-    throw new Error('PowerShell launcher has no verified native installation home');
-  }
-  await requireUnlinkedLinuxPath(installation.home, rootDevice);
+  const home = installation.home ?? '';
+  assert.equal(path.dirname(installation.executable), home, 'PowerShell launcher has no verified native installation home');
+  await requireUnlinkedLinuxPath(home, rootDevice);
   await requireUnlinkedLinuxPath(installation.executable, rootDevice);
-  await requireUnlinkedLinuxPath(path.join(installation.home, 'System.Management.Automation.dll'), rootDevice);
+  await requireUnlinkedLinuxPath(path.join(home, 'System.Management.Automation.dll'), rootDevice);
   // Pin the launcher before testing its header; a replaced FIFO cannot block this read.
   // eslint-disable-next-line security/detect-non-literal-fs-filename
   const metadata = await fs.open(installation.executable, O_PATH | fsConstants.O_NOFOLLOW);
   try {
     const inspected = await metadata.stat();
-    if (!inspected.isFile() || inspected.dev !== rootDevice) throw new Error('PowerShell launcher is not a local regular file');
+    assert.ok(inspected.isFile() && inspected.dev === rootDevice, 'PowerShell launcher is not a local regular file');
     const executable = await fs.open(`/proc/self/fd/${metadata.fd}`, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
     try {
       const opened = await executable.stat();
-      if (opened.dev !== inspected.dev || opened.ino !== inspected.ino) throw new Error('PowerShell launcher changed during inspection');
+      assert.equal(opened.dev, inspected.dev, 'PowerShell launcher changed during inspection');
+      assert.equal(opened.ino, inspected.ino, 'PowerShell launcher changed during inspection');
       const header = Buffer.alloc(4);
-      if ((await executable.read(header, 0, 4, 0)).bytesRead !== 4 || !header.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
-        throw new Error('PowerShell launcher is not a native Linux executable');
-      }
+      await executable.read(header, 0, 4, 0);
+      assert.ok(header.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])), 'PowerShell launcher is not a native Linux executable');
     } finally {
       await executable.close();
     }
@@ -128,12 +127,12 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
   await requireUnlinkedLinuxPath(user.homedir, rootDevice);
   const editions = await discoverPowerShell(undefined, false);
   const edition = editions.find(item => item.edition === 'PowerShell 7');
-  if (!edition) throw new Error('No supported Linux PowerShell edition');
-  if (edition.reason) result.discoveryReason = edition.reason;
+  assert.ok(edition, 'No supported Linux PowerShell edition');
+  result.discoveryReason = edition.reason;
   const rejectedLaunchers: {executable: string; passiveHome?: string; reportedHome?: string; reason: string}[] = [];
-  let installation: Installation | undefined;
-  let probe: Awaited<ReturnType<typeof probeInstallation>> | undefined;
-  let rows: Awaited<ReturnType<typeof inspectWithoutFollowing>>[] | undefined;
+  result.rejectedLaunchers = rejectedLaunchers;
+  let accepted: {installation: Installation; probe: Awaited<ReturnType<typeof probeInstallation>>;
+    rows: Awaited<ReturnType<typeof inspectWithoutFollowing>>[]} | undefined;
   const expected = userProfileDirectory('linux', edition.edition, process.env, user.homedir);
   for (const candidate of edition.installations) {
     let reportedHome: string | undefined;
@@ -141,13 +140,11 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
       await requireNativeInstallation(candidate, rootDevice);
       const response = await probeInstallation(candidate, edition.edition);
       reportedHome = response.home;
-      if (response.home !== candidate.home) throw new Error('Passive and reported PowerShell homes differ');
-      if (!expected || response.userDirectory !== expected || edition.userDirectory !== expected) {
-        throw new Error('Current-user profile path mismatch');
-      }
-      if (response.userProfilePath !== path.join(expected, 'profile.ps1')) {
-        throw new Error('Reported full profile path mismatch');
-      }
+      assert.equal(response.home, candidate.home, 'Passive and reported PowerShell homes differ');
+      assert.ok(expected, 'Current-user profile path mismatch');
+      assert.equal(response.userDirectory, expected, 'Current-user profile path mismatch');
+      assert.equal(edition.userDirectory, expected, 'Current-user profile path mismatch');
+      assert.equal(response.userProfilePath, path.join(expected, 'profile.ps1'), 'Reported full profile path mismatch');
       await requireUnlinkedLinuxPath(response.home, rootDevice);
       const userDirectoryState = await inspectLinuxDirectory(expected, rootDevice);
       const locations = buildProfileLocations('linux', [{...edition,userDirectory:response.userDirectory,installations:[candidate]}]);
@@ -160,21 +157,18 @@ async function observeInventory(user: os.UserInfo<string>, rootDevice: number, r
         return inspectWithoutFollowing(location, rootDevice);
       }));
       const allHosts = candidateRows.find(row => row.scope === 'Current User' && row.host === 'All Hosts');
-      if (response.userProfilePath !== allHosts?.path) throw new Error('Reported full profile path mismatch');
-      installation = candidate;
-      probe = response;
-      rows = candidateRows;
+      assert.equal(response.userProfilePath, allHosts?.path, 'Reported full profile path mismatch');
+      accepted = {installation:candidate,probe:response,rows:candidateRows};
       break;
     } catch (error) {
       rejectedLaunchers.push({executable:candidate.executable,passiveHome:candidate.home,reportedHome,reason:String(error)});
     }
   }
-  if (rejectedLaunchers.length) result.rejectedLaunchers = rejectedLaunchers;
-  if (!installation || !probe || !rows) throw new Error('No verified native Linux PowerShell installation');
-  result.installation = installation;
-  result.probe = probe;
-  result.rows = rows;
-  const existing = rows.find(row => row.state === 'existing' && row.scope === 'Current User'
+  assert.ok(accepted, 'No verified native Linux PowerShell installation');
+  result.installation = accepted.installation;
+  result.probe = accepted.probe;
+  result.rows = accepted.rows;
+  const existing = accepted.rows.find(row => row.state === 'existing' && row.scope === 'Current User'
     && safeLinuxPath(row.path));
   if (!existing) throw new Error('No regular existing current-user profile for open proof');
   await requireUnlinkedLinuxPath(existing.path, rootDevice);
@@ -223,7 +217,7 @@ async function runProbe(context: vscode.ExtensionContext): Promise<void> {
   }
   const result: Record<string, unknown> = {
     time: new Date().toISOString(),
-    extensionHost: context.extension.extensionKind === vscode.ExtensionKind.Workspace ? 'workspace' : 'ui',
+    extensionHost: 'workspace',
     remoteName: vscode.env.remoteName,
     platform: process.platform,
     release: os.release(),

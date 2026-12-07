@@ -40,9 +40,10 @@ vi.mock('vscode', () => {
       get activeTextEditor() {
         return mock.activeFile === undefined ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } };
       },
-      tabGroups: { get activeTabGroup() { return { activeTab: mock.tabOpen ? {} : undefined }; } },
-      onDidChangeActiveTextEditor: (callback: () => void) => {
-        mock.editorChanged = callback;
+      tabGroups: { get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }]; } },
+      onDidChangeActiveTextEditor: (callback: (editor: { document: { uri: { scheme: string; fsPath: string } } } | undefined) => void) => {
+        mock.editorChanged = () => callback(mock.activeFile === undefined
+          ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } });
         return { dispose: () => undefined };
       },
       createTreeView: () => ({
@@ -330,6 +331,31 @@ it('keeps a change that arrives while a read is under way', async () => {
 
   // The read under way, then one more for the change it could not have seen.
   expect(service.inspect).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the foreground command file while an earlier read and editor transition complete', async () => {
+  const { service, view } = setup(snapshot(null));
+  await view.refresh();
+  service.inspect.mockClear();
+  let finish: (result: GitConfigResult) => void = () => undefined;
+  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { finish = resolve; }));
+
+  const earlier = view.refresh(true);
+  await vi.waitFor(() => expect(service.inspect).toHaveBeenCalledTimes(1));
+  const fixture = at('code', 'work', 'git-fixture', 'note.txt');
+  mock.activeFile = fixture;
+  mock.tabOpen = true;
+  mock.editorChanged();
+  mock.activeFile = '/Effective Git Configuration (read-only)';
+  mock.activeScheme = 'personas-readonly';
+  mock.editorChanged();
+  const foreground = view.refresh();
+  mock.activeFile = undefined;
+  mock.tabOpen = false;
+  finish(snapshot(null));
+  await Promise.all([earlier, foreground]);
+
+  expect(service.inspect).toHaveBeenLastCalledWith([path.dirname(fixture)]);
 });
 
 it('refreshes when the active editor moves to another repository, not when it moves within one', async () => {

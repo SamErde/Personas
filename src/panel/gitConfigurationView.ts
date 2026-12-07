@@ -72,7 +72,10 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
         if (this.tree.visible) void this.refresh(true);
         else this.stopWatching();
       }),
-      vscode.window.onDidChangeActiveTextEditor(() => this.schedule(false)),
+      vscode.window.onDidChangeActiveTextEditor(editor => {
+        if (editor?.document.uri.scheme === 'file') this.editorFolder = path.dirname(editor.document.uri.fsPath);
+        this.schedule(false);
+      }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.schedule(true)),
     ];
     if (this.tree.visible) void this.refresh(true);
@@ -80,9 +83,12 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
 
   /** Reads the configuration again. A background refresh is skipped while the view is hidden. */
   refresh(background = false): Promise<void> {
+    // A foreground command uses the file that was active when the command was invoked,
+    // even if an earlier queued read or a view focus change moves the editor first.
+    const foregroundFolders = background ? undefined : this.candidateFolders();
     this.queue = this.queue.then(async () => {
       if (this.disposed || (background && !this.tree.visible)) return;
-      this.result = vscode.env.remoteName ? undefined : await this.service.inspect(this.candidateFolders());
+      this.result = vscode.env.remoteName ? undefined : await this.service.inspect(foregroundFolders ?? this.candidateFolders());
       if (this.disposed) return;
       this.describe();
       this.watch();
@@ -210,7 +216,7 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
     const editor = vscode.window.activeTextEditor?.document.uri;
     // With a tab open and no text editor, the editor is between two documents or shows something
     // that is not text; only an empty editor area gives the current repository up.
-    if (!editor && !vscode.window.tabGroups.activeTabGroup.activeTab) this.editorFolder = undefined;
+    if (!editor && vscode.window.tabGroups.all.every(group => group.tabs.length === 0)) this.editorFolder = undefined;
     else if (editor?.scheme === 'file') this.editorFolder = path.dirname(editor.fsPath);
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     return [

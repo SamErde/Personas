@@ -382,6 +382,7 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       assert.ok(!before.includes('personas.home.focus'));
       await vscode.commands.executeCommand('personas.vscodeProfiles.focus');
       await vscode.commands.executeCommand('personas.powerShellProfiles.focus');
+      await vscode.commands.executeCommand('personas.gitConfiguration.focus');
       // Showing a view activates the extension in its own time; wait for it here. Activation
       // registers the commands behind the PowerShell Profiles title-bar buttons.
       await vscode.extensions.getExtension('SamErde.personas')!.activate();
@@ -401,10 +402,9 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       execFileSync('git', ['-C', repository, 'config', '--local', 'user.name', 'Personas Fixture'], { env });
       const file = path.join(repository, 'note.txt');
       fs.writeFileSync(file, 'fixture');
-      await vscode.commands.executeCommand('personas.gitConfiguration.focus');
-      // Refocus the fixture after opening the contributed view. Headless workbenches can otherwise
-      // report no active editor while the view takes focus, making the repository lookup race.
-      await vscode.window.showTextDocument(vscode.Uri.file(file));
+      // The view contribution was exercised above; keep this fixture editor open while the
+      // command captures its repository, without another view-focus transition in this test.
+      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
       await waitFor(
         () => comparableFsPath(vscode.window.activeTextEditor?.document.uri.fsPath ?? '') === comparableFsPath(file),
         'Git fixture editor did not become active',
