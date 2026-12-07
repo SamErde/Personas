@@ -76,6 +76,10 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
         if (editor?.document.uri.scheme === 'file') this.editorFolder = path.dirname(editor.document.uri.fsPath);
         this.schedule(false);
       }),
+      // Closing a non-text tab may leave activeTextEditor undefined before and after the close.
+      vscode.window.tabGroups.onDidChangeTabs(event => {
+        if (event.closed.length) this.schedule(false);
+      }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.schedule(true)),
     ];
     if (this.tree.visible) void this.refresh(true);

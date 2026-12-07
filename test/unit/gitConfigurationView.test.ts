@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => ({
   tree: { visible: true, message: undefined as string | undefined, description: undefined as string | undefined },
   visibility: (() => undefined) as () => void,
   editorChanged: (() => undefined) as () => void,
+  tabsChanged: (() => undefined) as () => void,
   watchers: [] as { base: string; pattern: string; disposed: boolean; fire(file: string): void }[],
 }));
 vi.mock('vscode', () => {
@@ -44,6 +45,10 @@ vi.mock('vscode', () => {
       tabGroups: {
         get activeTabGroup() { return { tabs: mock.tabOpen ? [{}] : [] }; },
         get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }, { tabs: mock.otherTabOpen ? [{}] : [] }]; },
+        onDidChangeTabs: (callback: (event: {closed: unknown[]}) => void) => {
+          mock.tabsChanged = () => callback({closed: [{}]});
+          return { dispose: () => undefined };
+        },
       },
       onDidChangeActiveTextEditor: (callback: (editor: { document: { uri: { scheme: string; fsPath: string } } } | undefined) => void) => {
         mock.editorChanged = () => callback(mock.activeFile === undefined
@@ -394,9 +399,27 @@ it('refreshes when the active editor moves to another repository, not when it mo
 
   mock.activeFile = at('code', 'oss', 'c.ts');
   service.current = { name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git') };
+  service.result = snapshot(service.current);
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);
+
+  // Switching to a non-text tab may clear the active text editor. Closing that tab does not
+  // necessarily produce another active-text-editor event.
+  mock.activeFile = undefined;
+  mock.tabOpen = true;
+  mock.editorChanged();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(service.inspect).toHaveBeenCalledTimes(1);
+  mock.activeFile = undefined;
+  mock.tabOpen = false;
+  mock.otherTabOpen = true;
+  service.current = undefined;
+  service.result = snapshot(null);
+  mock.tabsChanged();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(service.inspect).toHaveBeenCalledTimes(2);
+  expect(service.inspect).toHaveBeenLastCalledWith([]);
 });
 
 it('reads again when the active editor moves into a repository Git cannot read, so the error shows', async () => {
