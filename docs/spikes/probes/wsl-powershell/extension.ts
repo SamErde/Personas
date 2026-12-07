@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as os from 'node:os';
 import * as fs from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
 import { discoverPowerShell, probeInstallation, userProfileDirectory } from '../../../../src/powershell/discovery';
 import { buildProfileLocations } from '../../../../src/powershell/profiles';
@@ -35,6 +36,23 @@ async function inspectWithoutFollowing(location: ProfileLocation, rootDevice: nu
       state:(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'inaccessible'};
   }
   if (stat.dev !== rootDevice) throw new Error('Profile file is on a non-distribution filesystem');
+  if (stat.isFile()) {
+    try {
+      // Open without following the final link; a readable file can be selected for the open proof.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      const handle = await fs.open(location.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+      try {
+        const opened = await handle.stat();
+        if (opened.dev !== stat.dev || opened.ino !== stat.ino || !opened.isFile()) {
+          return {path:location.path,scope:location.scope,host:location.host,state:'inaccessible'};
+        }
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return {path:location.path,scope:location.scope,host:location.host,state:'inaccessible'};
+    }
+  }
   return {path:location.path,scope:location.scope,host:location.host,
     state:stat.isSymbolicLink() ? 'link-rejected' : stat.isFile() ? 'existing' : 'inaccessible'};
 }
