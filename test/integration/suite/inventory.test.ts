@@ -439,8 +439,14 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         const row = service.snapshot.rows.find(item => item.scope === 'Current User' && item.host === 'Console')!;
         await controller.handle({type:'powerShellAction',action:'open',id:row.id});
         assert.strictEqual(confirmedPath, row.path);
-        const document = vscode.window.activeTextEditor!.document;
-        assert.strictEqual(comparableFsPath(document.uri.fsPath), comparableFsPath(row.path!));
+        let document: vscode.TextDocument | undefined;
+        await waitFor(() => {
+          const active = vscode.window.activeTextEditor?.document;
+          if (!active || comparableFsPath(active.uri.fsPath) !== comparableFsPath(row.path!)) return false;
+          document = active;
+          return true;
+        }, 'PowerShell fixture editor did not become active after opening the profile');
+        assert.ok(document);
         const edit = new vscode.WorkspaceEdit();
         edit.insert(document.uri, new vscode.Position(0,0), '# unsaved');
         await vscode.workspace.applyEdit(edit);
