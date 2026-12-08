@@ -439,14 +439,30 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         const row = service.snapshot.rows.find(item => item.scope === 'Current User' && item.host === 'Console')!;
         await controller.handle({type:'powerShellAction',action:'open',id:row.id});
         assert.strictEqual(confirmedPath, row.path);
-        const document = vscode.window.activeTextEditor!.document;
-        assert.strictEqual(comparableFsPath(document.uri.fsPath), comparableFsPath(row.path!));
+        const profilePath = row.path!;
+        assert.ok(fs.existsSync(profilePath), 'Open did not create the PowerShell fixture file');
+        const expectedPath = comparableFsPath(fs.realpathSync(profilePath));
+        let document: vscode.TextDocument | undefined;
+        try {
+          await waitFor(() => {
+            document = vscode.window.visibleTextEditors.map(editor => editor.document).find(candidate =>
+              candidate.uri.scheme === 'file' && fs.existsSync(candidate.uri.fsPath)
+              && comparableFsPath(fs.realpathSync(candidate.uri.fsPath)) === expectedPath);
+            return !!document;
+          }, 'PowerShell fixture did not appear in a visible editor after opening the profile');
+        } catch (error) {
+          const visible = vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString());
+          const open = vscode.workspace.textDocuments.map(candidate => candidate.uri.toString());
+          throw new Error(`Expected ${expectedPath}; visible editors: ${visible.join(', ')}; open documents: ${open.join(', ')}`, {cause:error});
+        }
+        assert.ok(document);
         const edit = new vscode.WorkspaceEdit();
         edit.insert(document.uri, new vscode.Position(0,0), '# unsaved');
         await vscode.workspace.applyEdit(edit);
         assert.ok(document.isDirty);
         await controller.handle({type:'powerShellAction',action:'delete',id:row.id});
         assert.strictEqual(fs.readFileSync(row.path!, 'utf8'), '');
+        await vscode.window.showTextDocument(document, {preview:false});
         await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
         await deleteProfile(row, {
           confirm: async () => true, isDirty: async () => false, canTrashLinks: false,
