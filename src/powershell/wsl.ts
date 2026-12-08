@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as os from 'node:os';
@@ -15,22 +16,19 @@ function isDistributionPath(file: string): boolean {
 }
 
 function requireSystemOwner(info: {uid: number; mode: number}): void {
-  if (info.uid !== 0 || (info.mode & 0o022) !== 0) {
-    throw new Error('PowerShell installation must be system-owned');
-  }
+  assert(info.uid === 0 && (info.mode & 0o022) === 0, 'PowerShell installation must be system-owned');
 }
 
 async function checkedPath(file: string, device: number, directory: boolean, trusted = false): Promise<void> {
-  if (!isDistributionPath(file)) throw new Error('Expected a canonical path on the WSL distribution filesystem');
+  assert(isDistributionPath(file), 'Expected a canonical path on the WSL distribution filesystem');
   let current = '/';
   for (const part of ['', ...file.split('/').filter(Boolean)]) {
     current = path.posix.join(current, part);
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     const info = await fs.lstat(current);
     if (info.isSymbolicLink()) throw new LinkedProfilePath('Linked paths are unavailable in WSL.');
-    if (info.dev !== device || !(current === file && !directory ? info.isFile() : info.isDirectory())) {
-      throw new Error('Linked, mounted, or unsupported path');
-    }
+    assert(info.dev === device, 'Path is on a different filesystem device');
+    assert(current === file && !directory ? info.isFile() : info.isDirectory(), 'Unexpected path type');
     if (trusted) requireSystemOwner(info);
   }
 }
@@ -51,7 +49,7 @@ export async function inspectWslRow(row: ProfileRow, device: number): Promise<Pr
 
 async function verifyInstallation(installation: Installation, device: number): Promise<void> {
   const {home, executable} = installation;
-  if (!home || path.posix.dirname(executable) !== home) throw new Error('Unresolved Linux installation');
+  assert(home && path.posix.dirname(executable) === home, 'Unresolved Linux installation');
   await checkedPath(path.posix.join(home, 'System.Management.Automation.dll'), device, false, true);
   await checkedPath(executable, device, false, true);
   // eslint-disable-next-line security/detect-non-literal-fs-filename
@@ -59,7 +57,7 @@ async function verifyInstallation(installation: Installation, device: number): P
   try {
     const magic = Buffer.alloc(4);
     await file.read(magic, 0, magic.length, 0);
-    if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) throw new Error('Expected a Linux ELF launcher');
+    assert(magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])), 'Expected a Linux ELF launcher');
   } finally {
     await file.close();
   }
@@ -67,7 +65,7 @@ async function verifyInstallation(installation: Installation, device: number): P
 
 async function wslRuntimeEnvironment(): Promise<{env: NodeJS.ProcessEnv; homedir: string; device: number}> {
   const {homedir} = os.userInfo();
-  if (homedir !== process.env.HOME) throw new Error('Connected Linux home does not match the account home');
+  assert(homedir === process.env.HOME, 'Connected Linux home does not match the account home');
   const device = (await fs.stat('/')).dev;
   await checkedPath(homedir, device, true);
   const env: NodeJS.ProcessEnv = Object.assign(Object.create(null), {
@@ -111,7 +109,7 @@ async function verifyReportedPaths(
     try {
       const reported = await probeInstallation(installation, edition.edition, async (executable, args) => {
         await verifyInstallation(installation, device);
-        if (!canProbe()) throw new Error('Runtime discovery was revoked');
+        assert(canProbe(), 'Runtime discovery was revoked');
         return runFile(executable, args, env);
       });
       if (reported.home === installation.home && reported.userDirectory === userDirectory
