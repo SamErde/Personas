@@ -5,6 +5,8 @@ import * as path from 'node:path';
 import { discoverPowerShell, probeInstallation, runFile, userProfileDirectory } from './discovery';
 import { buildProfileLocations, type EditionInfo, type Installation, type PowerShellInventory, type ProfileRow } from './profiles';
 
+class LinkedProfilePath extends Error {}
+
 const windowsMountRoots = ['/mnt', '/run/desktop/mnt/host'];
 
 function isDistributionPath(file: string): boolean {
@@ -25,6 +27,7 @@ async function checkedPath(file: string, device: number, directory: boolean, tru
     current = path.posix.join(current, part);
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     const info = await fs.lstat(current);
+    if (info.isSymbolicLink()) throw new LinkedProfilePath('Linked paths are unavailable in WSL.');
     if (info.dev !== device || !(current === file && !directory ? info.isFile() : info.isDirectory())) {
       throw new Error('Linked, mounted, or unsupported path');
     }
@@ -40,6 +43,7 @@ export async function inspectWslRow(row: ProfileRow, device: number): Promise<Pr
     await fs.access(row.path, constants.R_OK);
     return {...row, state:'existing'};
   } catch (error) {
+    if (error instanceof LinkedProfilePath) return {...row, state:'linked'};
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {...row, state:'missing'};
     return {...row, state:'inaccessible', detail:String(error)};
   }

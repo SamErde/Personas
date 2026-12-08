@@ -323,3 +323,16 @@ it('limits WSL rows to verified Open and Copy Path actions', () => {
     ['copy', verified.dataset.psRow, 4],
   ]);
 });
+
+it('shows a WSL linked profile with neutral text and no row actions', () => {
+  render({...inventory({
+    'Current User/VS Code': {state:'linked', actions:[], readOnly:true},
+  }), wsl:true});
+
+  const link = rowFor('Current User/VS Code');
+  expect(link.querySelector('.ps-tag')?.textContent).toBe('Linked profile');
+  expect(link.querySelector('.ps-icon-warning')).toBeNull();
+  expect(link.querySelector<HTMLButtonElement>('.ps-open')?.disabled).toBe(true);
+  expect(link.querySelector('.ps-more')).toBeNull();
+  expect(link.title).toContain('Actions are unavailable for linked profiles in WSL.');
+});

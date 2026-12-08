@@ -208,9 +208,9 @@ function installationNames(installations: Installation[]): Map<string, string> {
   return names;
 }
 
-const stateLabels = { existing: '', missing: '', unresolved: 'Unresolved', inaccessible: 'Unavailable', brokenLink: 'Broken link' };
+const stateLabels = { existing: '', missing: '', unresolved: 'Unresolved', inaccessible: 'Unavailable', brokenLink: 'Broken link', linked: 'Linked profile' };
 const stateIcons: Record<ProfileRow['state'], IconName> = {
-  existing: 'script', missing: 'add', unresolved: 'unknown', inaccessible: 'warning', brokenLink: 'warning',
+  existing: 'script', missing: 'add', unresolved: 'unknown', inaccessible: 'warning', brokenLink: 'warning', linked: 'script',
 };
 
 function renderRow(row: ProfileRow, installationName: string | undefined): HTMLElement {
@@ -235,7 +235,7 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
   const tags = [
     stateLabels[row.state],
     row.target && row.state !== 'brokenLink' ? 'Link' : '',
-    row.readOnly ? 'Read-only' : '',
+    row.readOnly && row.state !== 'linked' ? 'Read-only' : '',
   ].filter(Boolean);
   if (tags.length) open.append(el('span', 'ps-tag', tags.join(' · ')));
   item.title = rowTooltip(row, open.disabled ? status : creatable ? 'Create and open this PowerShell profile' : 'Open this PowerShell profile');
@@ -306,7 +306,8 @@ function rowTooltip(row: ProfileRow, lead: string): string {
     row.installation ? `Installation: ${row.installation}` : '',
     row.target ? `Link target: ${row.target}` : '',
     row.detail ?? '',
-    row.readOnly ? 'This location is read-only; PowerShell profiles here cannot be created or changed.' : '',
+    row.state === 'linked' ? 'Actions are unavailable for linked profiles in WSL.' : '',
+    row.readOnly && row.state !== 'linked' ? 'This location is read-only; PowerShell profiles here cannot be created or changed.' : '',
     row.host === 'VS Code' ? "Loaded by the PowerShell extension's session, not by an ordinary terminal." : '',
     `Load order: ${position} of 4 in ${row.host === 'All Hosts' ? 'every host' : `the ${row.host} host`}.`,
   ].filter(Boolean).join('\n');

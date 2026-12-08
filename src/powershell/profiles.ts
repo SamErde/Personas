@@ -24,7 +24,7 @@ export interface ProfileLocation {
   readOnly: boolean;
   reason?: string;
 }
-export type FileState = 'existing' | 'missing' | 'unresolved' | 'inaccessible' | 'brokenLink';
+export type FileState = 'existing' | 'missing' | 'unresolved' | 'inaccessible' | 'brokenLink' | 'linked';
 export interface ProfileRow extends ProfileLocation {
   state: FileState;
   target?: string;
