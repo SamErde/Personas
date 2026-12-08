@@ -2,6 +2,20 @@
 
 All notable changes to the Personas extension are documented in this file.
 
+## [1.7.0](https://github.com/SamErde/Personas/compare/v1.6.0...v1.7.0) (2026-12-08)
+
+
+### Features
+
+* add experimental apply-to-all-profiles action ([#188](https://github.com/SamErde/Personas/issues/188)) ([a914f88](https://github.com/SamErde/Personas/commit/a914f88bd17c1c0b49daeefe9833245cabf7f391))
+* discover standard PowerShell Preview installations ([#201](https://github.com/SamErde/Personas/issues/201)) ([965eb16](https://github.com/SamErde/Personas/commit/965eb16c26ae6f6d15fd3c7a72ab387b7407ff49))
+* support read-only PowerShell Profiles in WSL 2 ([c09ce5d](https://github.com/SamErde/Personas/commit/c09ce5da68a1b39441626d2f767da487a49bacc5))
+
+
+### Bug Fixes
+
+* hide bulk removal when no direct profile targets remain ([#199](https://github.com/SamErde/Personas/issues/199)) ([5d8604a](https://github.com/SamErde/Personas/commit/5d8604af8ba5443571047fb2b901c268141f79c2))
+
 ## [1.6.0](https://github.com/SamErde/Personas/compare/v1.5.0...v1.6.0) (2026-11-27)
 
 
