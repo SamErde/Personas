@@ -64,7 +64,28 @@ export const powerShellProfilesStyles = `
 
   .ps-row, button.ps-fold, button.ps-resolve, .ps-note { height: 22px; line-height: 22px; }
   .ps-row { position: relative; display: flex; align-items: center; padding: 0 calc(1rem - 4px) 0 1rem; }
-  .ps-row.ps-inert { padding-right: calc(1rem + 18px); }
+  .ps-row.ps-inert:not(:has(.ps-details)) { padding-right: calc(1rem + 18px); }
+  .ps-details { flex: none; }
+  .ps-details-summary {
+    padding: 0 4px;
+    color: var(--ps-quiet);
+    cursor: pointer;
+    list-style: none;
+  }
+  .ps-details-summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+  .ps-details-content {
+    position: absolute;
+    z-index: 10;
+    inset: 100% 8px auto;
+    margin: 0;
+    padding: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: normal;
+    color: var(--vscode-editorHoverWidget-foreground);
+    background: var(--vscode-editorHoverWidget-background);
+    border: 1px solid var(--vscode-editorHoverWidget-border);
+  }
   .ps-row:not(.ps-inert):hover, .ps-row:focus-within, .ps-row.ps-menu-open, button.ps-fold:hover, button.ps-resolve:hover {
     background: var(--vscode-list-hoverBackground);
     outline: 1px dashed var(--vscode-contrastActiveBorder, transparent);

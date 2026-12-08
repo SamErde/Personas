@@ -242,6 +242,7 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
   item.append(open);
   if (!row.path || row.actions && !row.actions.includes('copy')) {
     item.classList.add('ps-inert');
+    if (row.actions) item.append(profileDetails(what, item.title));
     return item;
   }
 
@@ -294,6 +295,19 @@ function renderRow(row: ProfileRow, installationName: string | undefined): HTMLE
     }
   });
   return item;
+}
+
+function profileDetails(what: string, description: string): HTMLDetailsElement {
+  const details = document.createElement('details');
+  details.className = 'ps-details';
+  details.title = '';
+  details.setAttribute('name', 'ps-profile-details');
+  const summary = el('summary', 'ps-details-summary', 'Details');
+  summary.dataset.psNav = '';
+  summary.dataset.psAction = 'details';
+  summary.setAttribute('aria-label', `Details for ${what}`);
+  details.append(summary, el('p', 'ps-details-content', description));
+  return details;
 }
 
 function rowTooltip(row: ProfileRow, lead: string): string {
@@ -401,7 +415,7 @@ function listenOnce(root: HTMLElement): void {
 
 /** Controls a user can reach right now: enabled, and not inside a collapsed list or a closed menu. */
 function controls(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled)')).filter(control => !control.closest('[hidden]'));
+  return Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), .ps-details-summary')).filter(control => !control.closest('[hidden]'));
 }
 
 /** Carry focus, open menus, and expanded lists across a redraw; never take focus from outside the view. */

@@ -336,3 +336,20 @@ it('shows a WSL linked profile with neutral text and no row actions', () => {
   expect(link.querySelector('.ps-more')).toBeNull();
   expect(link.title).toContain('Actions are unavailable for linked profiles in WSL.');
 });
+
+it('lets keyboard users inspect an unverified WSL path without dispatching an action', () => {
+  render({...inventory({
+    'Current User/All Hosts': {state:'existing', actions:[], readOnly:true},
+  }), wsl:true});
+  const row = rowFor('Current User/All Hosts');
+  const summary = row.querySelector('summary')!;
+  summary.focus();
+  expect(document.activeElement).toBe(summary);
+  summary.click();
+  expect(row.querySelector('details')?.open).toBe(true);
+  expect(row.querySelector('.ps-details-content')?.textContent).toContain('Path unverified');
+  expect(row.querySelector('.ps-details-content')?.textContent).toContain(`${user}/profile.ps1`);
+  expect(row.querySelector<HTMLButtonElement>('.ps-open')?.disabled).toBe(true);
+  expect(menuItem(row, 'copy')).toBeNull();
+  expect(sent).toEqual([]);
+});
