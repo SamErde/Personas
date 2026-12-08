@@ -302,3 +302,54 @@ describe('section actions', () => {
     expect(all('.ps-row')).toHaveLength(0);
   });
 });
+
+it('limits WSL rows to verified Open and Copy Path actions', () => {
+  const data = inventory({
+    'Current User/Console': {state:'existing', actions:[], readOnly:true},
+    'Current User/All Hosts': {state:'existing', actions:['open', 'copy'], generation:4, readOnly:true},
+  });
+  data.wsl = true;
+  render(data);
+  const passive = rowFor('Current User/Console');
+  expect(passive.querySelector<HTMLButtonElement>('.ps-open')!.disabled).toBe(true);
+  expect(passive.querySelector('.ps-more')).toBeNull();
+  const verified = rowFor('Current User/All Hosts');
+  verified.querySelector<HTMLButtonElement>('.ps-open')!.click();
+  menuItem(verified, 'copy')!.click();
+  expect(menuItem(verified, 'reveal')).toBeNull();
+  expect(menuItem(verified, 'delete')).toBeNull();
+  expect(sent.map(({action, id, generation}) => [action, id, generation])).toEqual([
+    ['open', verified.dataset.psRow, 4],
+    ['copy', verified.dataset.psRow, 4],
+  ]);
+});
+
+it('shows a WSL linked profile with neutral text and no row actions', () => {
+  render({...inventory({
+    'Current User/VS Code': {state:'linked', actions:[], readOnly:true},
+  }), wsl:true});
+
+  const link = rowFor('Current User/VS Code');
+  expect(link.querySelector('.ps-tag')?.textContent).toBe('Linked profile');
+  expect(link.querySelector('.ps-icon-warning')).toBeNull();
+  expect(link.querySelector<HTMLButtonElement>('.ps-open')?.disabled).toBe(true);
+  expect(link.querySelector('.ps-more')).toBeNull();
+  expect(link.title).toContain('Actions are unavailable for linked profiles in WSL.');
+});
+
+it('lets keyboard users inspect an unverified WSL path without dispatching an action', () => {
+  render({...inventory({
+    'Current User/All Hosts': {state:'existing', actions:[], readOnly:true},
+  }), wsl:true});
+  const row = rowFor('Current User/All Hosts');
+  const summary = row.querySelector('summary')!;
+  summary.focus();
+  expect(document.activeElement).toBe(summary);
+  summary.click();
+  expect(row.querySelector('details')?.open).toBe(true);
+  expect(row.querySelector('.ps-details-content')?.textContent).toContain('Path unverified');
+  expect(row.querySelector('.ps-details-content')?.textContent).toContain(`${user}/profile.ps1`);
+  expect(row.querySelector<HTMLButtonElement>('.ps-open')?.disabled).toBe(true);
+  expect(menuItem(row, 'copy')).toBeNull();
+  expect(sent).toEqual([]);
+});

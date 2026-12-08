@@ -30,6 +30,7 @@
     "cleanup"
   ],
   "extensionKind": [
+    "workspace",
     "ui"
   ],
   "icon": "media/icon-256.png",
@@ -179,7 +180,7 @@
           "type": "boolean",
           "scope": "machine",
           "default": true,
-          "description": "Allow detected PowerShell executables to report their canonical profile paths in the background. Profiles are disabled during each probe. Turn this off to use only passive discovery and the Windows registry fallback."
+          "description": "Allow detected PowerShell executables to report their canonical profile paths in the background. Profiles are disabled during each probe. Turn this off to use only passive discovery and the Windows registry fallback. In WSL, explicitly enable this setting to verify profile paths before using Open or Copy Path."
         },
         "personas.powerShellProfiles.includeWindowsPowerShell": {
           "type": "boolean",

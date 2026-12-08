@@ -36,6 +36,7 @@ export type Services = {
 };
 
 async function buildServices(context: vscode.ExtensionContext): Promise<Services | { error: string }> {
+  if (vscode.env.remoteName !== undefined) return { error: 'remote workspaces are not supported.' };
   // In a dev host (F5), context.extensionUri is the source folder, not an installed extension,
   // so the derived extensions pool resolves to the repo's parent directory — one toggle would
   // run mutations against the developer's real user-data dir under the Spike C silent-hybrid
@@ -47,7 +48,6 @@ async function buildServices(context: vscode.ExtensionContext): Promise<Services
         'running in a development host — Personas manages the install it runs in; run from an installed build.',
     };
   }
-  if (vscode.env.remoteName !== undefined) return { error: 'remote workspaces are not supported.' };
 
   const fs = await import('node:fs');
   const fsp = await import('node:fs/promises');
