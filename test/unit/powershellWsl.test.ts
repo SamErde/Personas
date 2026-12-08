@@ -33,12 +33,14 @@ const launcher = {
   close: vi.fn(async () => undefined),
 };
 
-function report(profilePath = profile): Buffer {
-  return Buffer.from('#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
-    + `<S S="Output">${pwshHome}</S><S S="Output">${profilePath}</S>`
-    + '<S S="Output">7</S><S S="Output"></S></Objs>');
-}
-
+const matchingReport = Buffer.from(
+  '#< CLIXML\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+  + '<S S="Output">/opt/pwsh</S><S S="Output">/home/test/config/powershell/profile.ps1</S>'
+  + '<S S="Output">7</S><S S="Output"></S></Objs>',
+);
+const mismatchingReport = Buffer.from(
+  matchingReport.toString().replace('/home/test/config/powershell/profile.ps1', '/home/test/different/profile.ps1'),
+);
 beforeEach(() => {
   entries.clear();
   entries.set(executable, stats('file'));
@@ -59,7 +61,7 @@ beforeEach(() => {
   vi.mocked(discovery.discoverPowerShell).mockResolvedValue([{
     edition:'PowerShell 7', installations:[{id:'wsl', home:pwshHome, executable}],
   }]);
-  vi.mocked(discovery.runFile).mockResolvedValue(report());
+  vi.mocked(discovery.runFile).mockResolvedValue(matchingReport);
 });
 
 afterEach(() => {
@@ -91,7 +93,7 @@ it('keeps passive rows and starts no PowerShell process when discovery is disabl
 });
 
 it('keeps rows passive when the reported profile path disagrees', async () => {
-  vi.mocked(discovery.runFile).mockResolvedValue(report(home + '/different/profile.ps1'));
+  vi.mocked(discovery.runFile).mockResolvedValue(mismatchingReport);
   const result = await inventories();
   expect(result.at(-1)?.rows.flatMap(row => row.actions)).toEqual([]);
 });
