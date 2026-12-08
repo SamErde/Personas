@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { openPowerShellSettings } from './settingsActions';
+import { openPowerShellSettings, openRemotePowerShellSettings } from './settingsActions';
 
 export const powerShellProfilesDocsUrl =
   'https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_profiles';
@@ -25,22 +25,26 @@ export const powerShellHelpDetail = [
  * help opens as a VS Code modal dialog: larger than the sidebar, and closed with Esc or Cancel (or its X
  * where the platform shows one).
  */
-export async function showPowerShellHelp(): Promise<void> {
-  const detail = vscode.env.remoteName === 'wsl'
+export async function showPowerShellHelp(wsl2WorkspaceHost = false): Promise<void> {
+  const unsupportedRemote = !!vscode.env.remoteName && !wsl2WorkspaceHost;
+  const detail = wsl2WorkspaceHost
     ? [
       'Personas discovers profiles for the connected WSL 2 user.',
-      'Set "personas.powerShellProfiles.allowRuntimeDiscovery": true in User Settings JSON to verify paths. The probe starts native PowerShell with profiles disabled.',
+      'Set "personas.powerShellProfiles.allowRuntimeDiscovery": true in Remote [WSL] settings (Preferences: Open Remote Settings (JSON)) to verify paths. The probe starts native PowerShell with profiles disabled.',
       'After verification, you can open an existing regular profile or copy its path. Use Refresh PowerShell Profiles to reread the inventory.',
     ].join('\n\n')
-    : powerShellHelpDetail;
+    : unsupportedRemote
+      ? 'PowerShell Profiles require a local desktop window or Personas running in the connected WSL 2 workspace extension host.'
+      : powerShellHelpDetail;
   const choice = await vscode.window.showInformationMessage(
     'PowerShell Profiles help',
     { modal: true, detail },
-    openSettings,
+    ...(unsupportedRemote ? [] : [openSettings]),
     learnMore,
   );
   if (choice === openSettings) {
-    await openPowerShellSettings();
+    if (wsl2WorkspaceHost) await openRemotePowerShellSettings();
+    else await openPowerShellSettings();
   } else if (choice === learnMore) {
     await vscode.env.openExternal(vscode.Uri.parse(powerShellProfilesDocsUrl));
   }

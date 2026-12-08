@@ -154,11 +154,13 @@ The PowerShell Profiles view lists the PowerShell profile scripts that exist, gr
 **WSL 2 Remote windows.** The [read-only WSL implementation](plans/issue-182-wsl-implementation.md)
 runs when Personas is installed in the connected WSL distribution. Home lists profiles for that
 distribution's Linux user. Use **Refresh PowerShell Profiles** to read the inventory again.
-Set `"personas.powerShellProfiles.allowRuntimeDiscovery": true` in User Settings JSON to verify the paths and open an
-existing profile. Until verification succeeds, the inventory shows paths without actions.
+Run **Preferences: Open Remote Settings (JSON)** from the WSL window and set
+`"personas.powerShellProfiles.allowRuntimeDiscovery": true` to verify paths and open an existing profile. Until verification succeeds, the inventory shows paths without actions.
 Opening an existing profile uses VS Code's remote editor. **Copy Path** puts the Linux path
 on the Windows clipboard. Creating, revealing, watching, and moving profiles to Trash are
-unavailable in WSL, as are actions on symlinked or mounted profile paths.
+unavailable in WSL. Personas also blocks symlinked paths, known Windows mount paths, and
+paths on a different filesystem device from the distribution root. A bind mount on the root
+device can still qualify if its profile path passes verification.
 
 **Installation discovery.** Preview discovery covers the Windows
 `Program Files\PowerShell\7-preview` installer and `pwsh-preview.exe` app alias, the macOS

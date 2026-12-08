@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import { discoverWslProfiles, inspectWslRow } from '../powershell/wsl';
+import { openRemotePowerShellSettings } from './settingsActions';
 import { affectsProfile, changedIdentities, pathIdentities, profileWatchPlan } from '../powershell/watch';
 import * as path from 'node:path';
 import { PowerShellService } from '../powershell/service';
@@ -352,7 +353,7 @@ export class PowerShellController implements vscode.Disposable {
     const {action} = message;
     if (action === 'refresh') return this.refresh();
     if (action === 'openSettings') {
-      await vscode.commands.executeCommand('personas.openSettings');
+      await openRemotePowerShellSettings();
       return;
     }
     if (action === 'open' || action === 'copy') await this.actOnWslRow(action, message);

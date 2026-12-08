@@ -24,3 +24,8 @@ export async function openPersonasSettings(): Promise<void> {
 export async function openPowerShellSettings(): Promise<void> {
   await vscode.commands.executeCommand(openSettingsCommand, powerShellSettingsQuery);
 }
+
+/** Open the connected machine's settings file for WSL runtime discovery. */
+export async function openRemotePowerShellSettings(): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.openRemoteSettingsFile');
+}

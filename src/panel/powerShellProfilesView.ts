@@ -6,6 +6,11 @@ import { PowerShellController } from './powerShellController';
 import { powerShellProfilesBody, powerShellProfilesStyles } from './powerShellProfilesMarkup';
 import { openSidebarPage } from './sidebarPage';
 
+export function isWsl2WorkspaceHost(context: vscode.ExtensionContext): boolean {
+  return vscode.env.remoteName === 'wsl' && process.platform === 'linux'
+    && context.extension.extensionKind === vscode.ExtensionKind.Workspace && os.release().toLowerCase().includes('wsl2');
+}
+
 /**
  * PowerShell Profiles, one of Home's views. It only wires the view to PowerShellController, which
  * owns discovery, file watching and the row actions.
@@ -17,8 +22,7 @@ export class PowerShellProfilesViewProvider implements vscode.WebviewViewProvide
 
   constructor(private readonly context: vscode.ExtensionContext, service = new PowerShellService()) {
     this.controller = new PowerShellController((message) => { this.post(message); }, service, undefined, {
-      wsl2WorkspaceHost: vscode.env.remoteName === 'wsl' && process.platform === 'linux'
-        && context.extension.extensionKind === vscode.ExtensionKind.Workspace && os.release().toLowerCase().includes('wsl2'),
+      wsl2WorkspaceHost: isWsl2WorkspaceHost(context),
     });
     context.subscriptions.push(this.controller);
   }
