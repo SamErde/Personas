@@ -98,6 +98,28 @@ it('publishes passive inventory before settlement and requires explicit runtime 
     expect(row(service,'Console','All Users')?.path).toBe('/resolved/Microsoft.PowerShell_profile.ps1');
   }
 });
+
+it('shows one All Users set when stable and Preview launchers resolve to the same home',async()=>{
+  const userDirectory='/home/me/.config/powershell';
+  const sameHome='/vendor/engine';
+  const editions=[pwsh([
+    {...installation('stable','/usr/bin/pwsh',sameHome)},
+    {...installation('preview','/usr/bin/pwsh-preview'),channel:'Preview'},
+  ],{userDirectory})];
+  const probe=vi.fn().mockResolvedValue({home:sameHome,userDirectory});
+  const service=serviceFor(editions,probe,'linux',vi.fn().mockResolvedValue(true));
+  const first=await service.refresh(runtimeAllowed);
+  expect(first.initial.rows.filter(row=>row.scope==='All Users')).toHaveLength(6);
+  const settled=await first.settled;
+  expect(settled?.rows.filter(row=>row.scope==='Current User')).toHaveLength(3);
+  expect(settled?.rows.filter(row=>row.scope==='All Users')).toHaveLength(3);
+  expect(settled?.editions[0]?.installations).toEqual([{
+    id:'preview',executable:'/usr/bin/pwsh-preview',home:sameHome,channel:'Preview',
+  }]);
+  const cached=await service.refresh(runtimeAllowed);
+  expect(cached.initial.rows.filter(row=>row.scope==='All Users')).toHaveLength(3);
+  expect(probe).toHaveBeenCalledTimes(1);
+});
 it('keeps failed probes unresolved and prefers newly discovered installation homes', async () => {
   {
     const probe=vi.fn().mockRejectedValue(new Error('timeout'));

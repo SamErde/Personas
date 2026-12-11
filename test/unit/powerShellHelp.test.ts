@@ -4,9 +4,16 @@ import { powerShellSettingsQuery } from '../../src/panel/settingsActions';
 import type * as Doubles from './sidebarDoubles';
 import { resetSidebarDoubles, vscodeState } from './sidebarDoubles';
 
-vi.mock('vscode', async () => (await vi.importActual<typeof Doubles>('./sidebarDoubles')).vscodeDouble());
+const environment = vi.hoisted(() => ({remoteName: undefined as string | undefined}));
+vi.mock('vscode', async () => {
+  const vscode = (await vi.importActual<typeof Doubles>('./sidebarDoubles')).vscodeDouble();
+  return {...vscode, env:{...vscode.env, get remoteName() { return environment.remoteName; }}};
+});
 
-afterEach(resetSidebarDoubles);
+afterEach(() => {
+  environment.remoteName = undefined;
+  resetSidebarDoubles();
+});
 
 it('shows the help as a modal dialog with every question and both buttons', async () => {
   await showPowerShellHelp();
@@ -41,4 +48,21 @@ it('does nothing when the dialog is dismissed', async () => {
   await showPowerShellHelp();
   expect(vscodeState.commands).toEqual([]);
   expect(vscodeState.opened).toEqual([]);
+});
+
+it('directs supported WSL hosts to Remote Settings and opens the remote JSON file', async () => {
+  vscodeState.informationChoice = 'Open PowerShell Settings';
+  await showPowerShellHelp(true);
+  expect(vscodeState.informationMessages[0]?.options).toMatchObject({
+    detail: expect.stringContaining('Preferences: Open Remote Settings (JSON)'),
+  });
+  expect(vscodeState.commands).toEqual(['workbench.action.openRemoteSettingsFile']);
+});
+
+it('shows the requirements and omits the settings shortcut in unsupported WSL hosts', async () => {
+  environment.remoteName = 'wsl';
+  await showPowerShellHelp(false);
+  const shown = vscodeState.informationMessages[0]!;
+  expect(shown.options).toMatchObject({detail: expect.stringContaining('WSL 2 workspace extension host')});
+  expect(shown.items).toEqual(['Profiles on Microsoft Learn']);
 });

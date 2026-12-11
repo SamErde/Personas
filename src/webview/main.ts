@@ -1,6 +1,6 @@
 import type { Inventory, OrphanInfo, WorkspaceInventory } from '../core/types';
 import type { HostToMatrix, MatrixFilters, MatrixGroupBy, MatrixToHost, MatrixView } from '../protocol';
-import { orphanCount } from '../core/inventoryQueries';
+import { orphanCount, removeFromEveryProfileTargets } from '../core/inventoryQueries';
 import { buildViewModel, NO_FILTERS, type RowVm } from './render';
 import { crosshairFor, gridHitAt, paintCrosshair } from './crosshair';
 import { renderMatrixTable } from './matrixTable';
@@ -146,8 +146,8 @@ app.append(toolbar, filterControls.panel, legend.panel, filterControls.chips, re
 // A single reusable element (not rebuilt per row) shown on hover (after a short delay) or
 // immediately on keyboard focus of an extension's name. It carries the per-row bulk actions that
 // used to live inline in the row, plus read-only detail (publisher, description, install
-// metadata) sourced directly from the live `inventory` — the card is presentation only; the
-// business rules (which targets a bulk action affects, when it's disabled) stay host-side.
+// metadata) sourced directly from the live `inventory`. The shared target rule controls whether
+// Remove is offered; the host still recomputes targets and owns mutations and pending state.
 const card = el('div', 'ext-card');
 card.hidden = true;
 card.setAttribute('role', 'group');
@@ -345,17 +345,19 @@ function buildCardContent(ext: RowVm): void {
     });
     actions.append(installAllBtn);
 
-    const removeAllBtn = el('button', 'row-action', 'Remove from every profile') as HTMLButtonElement;
-    removeAllBtn.dataset['action'] = 'remove-from-every-profile';
-    removeAllBtn.title = 'Uninstall from every profile where it is directly installed.';
-    removeAllBtn.disabled = rowPending;
-    removeAllBtn.classList.toggle('in-flight', bulkInFlight);
-    removeAllBtn.addEventListener('click', () => {
-      localPending.add(bulkKey);
-      renderContent();
-      post({ type: 'removeFromEveryProfile', extId: ext.id });
-    });
-    actions.append(removeAllBtn);
+    if (inventory && removeFromEveryProfileTargets(inventory, ext.id).length > 0) {
+      const removeAllBtn = el('button', 'row-action', 'Remove from every profile') as HTMLButtonElement;
+      removeAllBtn.dataset['action'] = 'remove-from-every-profile';
+      removeAllBtn.title = 'Uninstall from every profile where it is directly installed.';
+      removeAllBtn.disabled = rowPending;
+      removeAllBtn.classList.toggle('in-flight', bulkInFlight);
+      removeAllBtn.addEventListener('click', () => {
+        localPending.add(bulkKey);
+        renderContent();
+        post({ type: 'removeFromEveryProfile', extId: ext.id });
+      });
+      actions.append(removeAllBtn);
+    }
   }
   if (!ext.applyToAllProfiles && experimentalApplyToAllProfilesIds.has(ext.id)) {
     const experimentalBtn = el(

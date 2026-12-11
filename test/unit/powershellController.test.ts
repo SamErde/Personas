@@ -32,7 +32,7 @@ vi.mock('vscode', () => {
       showWarningMessage: async () => 'Move to Trash',
     },
     workspace: {
-      getConfiguration: () => ({get: (key:string, fallback:boolean) =>
+      getConfiguration: () => ({inspect: () => ({}), get: (key:string, fallback:boolean) =>
         key === 'allowRuntimeDiscovery' ? mock.allowRuntimeDiscovery
           : key === 'includeWindowsPowerShell' ? mock.includeWindowsPowerShell : fallback}),
       textDocuments: mock.documents,
@@ -98,7 +98,7 @@ it('publishes the local-only limit without discovering profiles in a remote wind
 
   expect(discover).not.toHaveBeenCalled();
   expect(states.at(-1)?.inventory).toEqual({
-    editions:[],rows:[],error:'PowerShell profiles support local desktop windows only.',
+    editions:[],rows:[],error:'PowerShell Profiles require a local desktop window or the Personas workspace extension in WSL 2.',
   });
 });
 it('publishes passive inventory before background profile resolution settles',async()=>{

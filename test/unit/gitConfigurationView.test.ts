@@ -10,10 +10,13 @@ const mock = vi.hoisted(() => ({
   activeScheme: 'file',
   /** Whether the editor area has a tab open, with or without a text editor in it. */
   tabOpen: false,
+  otherTabOpen: false,
   workspaceFolders: [] as string[],
   tree: { visible: true, message: undefined as string | undefined, description: undefined as string | undefined },
   visibility: (() => undefined) as () => void,
   editorChanged: (() => undefined) as () => void,
+  tabsChanged: (() => undefined) as () => void,
+  groupsChanged: (() => undefined) as () => void,
   watchers: [] as { base: string; pattern: string; disposed: boolean; fire(file: string): void }[],
 }));
 vi.mock('vscode', () => {
@@ -40,9 +43,21 @@ vi.mock('vscode', () => {
       get activeTextEditor() {
         return mock.activeFile === undefined ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } };
       },
-      tabGroups: { get activeTabGroup() { return { activeTab: mock.tabOpen ? {} : undefined }; } },
-      onDidChangeActiveTextEditor: (callback: () => void) => {
-        mock.editorChanged = callback;
+      tabGroups: {
+        get activeTabGroup() { return { tabs: mock.tabOpen ? [{}] : [] }; },
+        get all() { return [{ tabs: mock.tabOpen ? [{}] : [] }, { tabs: mock.otherTabOpen ? [{}] : [] }]; },
+        onDidChangeTabs: (callback: (event: {closed: unknown[]}) => void) => {
+          mock.tabsChanged = () => callback({closed: [{}]});
+          return { dispose: () => undefined };
+        },
+        onDidChangeTabGroups: (callback: () => void) => {
+          mock.groupsChanged = callback;
+          return { dispose: () => undefined };
+        },
+      },
+      onDidChangeActiveTextEditor: (callback: (editor: { document: { uri: { scheme: string; fsPath: string } } } | undefined) => void) => {
+        mock.editorChanged = () => callback(mock.activeFile === undefined
+          ? undefined : { document: { uri: uri(mock.activeFile, mock.activeScheme) } });
         return { dispose: () => undefined };
       },
       createTreeView: () => ({
@@ -89,6 +104,7 @@ afterEach(() => {
   mock.activeFile = undefined;
   mock.activeScheme = 'file';
   mock.tabOpen = false;
+  mock.otherTabOpen = false;
   vi.unstubAllEnvs();
   mock.workspaceFolders = [];
   mock.tree = { visible: true, message: undefined, description: undefined };
@@ -147,6 +163,17 @@ function setup(result: GitConfigResult = snapshot()) {
   return { service, view };
 }
 
+function deferNextInspection(service: ReturnType<typeof setup>['service']): (result: GitConfigResult) => void {
+  let resume: (result: GitConfigResult) => void = () => undefined;
+  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { resume = resolve; }));
+  return (result) => resume(result);
+}
+
+async function expectInspectedFolders(view: GitConfigurationView, service: ReturnType<typeof setup>['service'], folders: string[]): Promise<void> {
+  await view.refresh();
+  expect(service.inspect).toHaveBeenLastCalledWith(folders);
+}
+
 /** The rows as the user reads them: label, description, and whether the row has an open button. */
 function rows(view: GitConfigurationView, parent?: GitNode): unknown[] {
   return view.getChildren(parent).map((node) => {
@@ -201,25 +228,33 @@ it('takes the repository of the active editor\'s file, else of the first workspa
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.workspaceFolders = [at('code', 'other'), at('code', 'third')];
   const { service, view } = setup();
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  const withFile = [at('code', 'work', 'src'), at('code', 'other')];
+  const workspaceOnly = [at('code', 'other')];
+  await expectInspectedFolders(view, service, withFile);
 
   // An editor that shows no file, such as the effective configuration document, changes nothing.
   mock.activeFile = '/Effective Git Configuration (read-only)';
   mock.activeScheme = 'personas-readonly';
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  await expectInspectedFolders(view, service, withFile);
 
   // Nor does the moment between two documents, when a tab is open and no text editor is active.
   mock.activeFile = undefined;
   mock.tabOpen = true;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'work', 'src'), at('code', 'other')]);
+  await expectInspectedFolders(view, service, withFile);
 
-  // An empty editor area does: the first workspace folder is all that is left.
+  // An empty editor area gives up the old repository.
   mock.tabOpen = false;
-  await view.refresh();
-  expect(service.inspect).toHaveBeenLastCalledWith([at('code', 'other')]);
+  await expectInspectedFolders(view, service, workspaceOnly);
+
+  // Reopen the file, then close its active split while another split retains a tab.
+  mock.activeFile = at('code', 'work', 'src', 'index.ts');
+  mock.activeScheme = 'file';
+  mock.tabOpen = true;
+  await expectInspectedFolders(view, service, withFile);
+  mock.activeFile = undefined;
+  mock.tabOpen = false;
+  mock.otherTabOpen = true;
+  await expectInspectedFolders(view, service, workspaceOnly);
 });
 
 it('with no repository, says only system and global configuration is shown and states no include status', async () => {
@@ -339,8 +374,7 @@ it('keeps a change that arrives while a read is under way', async () => {
   await view.refresh();
   vi.useFakeTimers();
   service.inspect.mockClear();
-  let finish: (result: GitConfigResult) => void = () => undefined;
-  service.inspect.mockImplementationOnce(() => new Promise<GitConfigResult>((resolve) => { finish = resolve; }));
+  const finish = deferNextInspection(service);
 
   const reading = view.refresh();
   await vi.advanceTimersByTimeAsync(0);
@@ -351,6 +385,30 @@ it('keeps a change that arrives while a read is under way', async () => {
 
   // The read under way, then one more for the change it could not have seen.
   expect(service.inspect).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the foreground command file while an earlier read and editor transition complete', async () => {
+  const { service, view } = setup(snapshot(null));
+  await view.refresh();
+  service.inspect.mockClear();
+  const finish = deferNextInspection(service);
+
+  const earlier = view.refresh(true);
+  await vi.waitFor(() => expect(service.inspect).toHaveBeenCalledTimes(1));
+  const fixture = at('code', 'work', 'git-fixture', 'note.txt');
+  mock.activeFile = fixture;
+  mock.tabOpen = true;
+  mock.editorChanged();
+  mock.activeFile = '/Effective Git Configuration (read-only)';
+  mock.activeScheme = 'personas-readonly';
+  mock.editorChanged();
+  const foreground = view.refresh();
+  mock.activeFile = undefined;
+  mock.tabOpen = false;
+  finish(snapshot(null));
+  await Promise.all([earlier, foreground]);
+
+  expect(service.inspect).toHaveBeenLastCalledWith([path.dirname(fixture)]);
 });
 
 it('refreshes when the active editor moves to another repository, not when it moves within one', async () => {
@@ -370,6 +428,32 @@ it('refreshes when the active editor moves to another repository, not when it mo
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['closing a non-text tab', () => mock.tabsChanged()],
+  ['focusing an empty split', () => mock.groupsChanged()],
+])('refreshes after %s without another active-editor event', async (_label, changed) => {
+  mock.activeFile = at('code', 'work', 'a.ts');
+  mock.tabOpen = true;
+  const { service, view } = setup();
+  await view.refresh();
+  vi.useFakeTimers();
+  service.inspect.mockClear();
+
+  // The non-text tab still has a tab but no active text editor.
+  mock.activeFile = undefined;
+  mock.editorChanged();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(service.inspect).not.toHaveBeenCalled();
+  mock.tabOpen = false;
+  mock.otherTabOpen = true;
+  service.current = undefined;
+  service.result = snapshot(null);
+  changed();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(service.inspect).toHaveBeenCalledTimes(1);
+  expect(service.inspect).toHaveBeenLastCalledWith([]);
 });
 
 it('reads again when the active editor moves into a repository Git cannot read, so the error shows', async () => {

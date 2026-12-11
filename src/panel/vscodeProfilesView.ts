@@ -68,6 +68,7 @@ export class VsCodeProfilesViewProvider implements vscode.WebviewViewProvider {
 
   /** Showing this view opens the Extension Matrix too, unless the user turned that off. */
   private async maybeAutoOpen(): Promise<void> {
+    if (vscode.env.remoteName) return;
     const settings = vscode.workspace.getConfiguration('personas');
     const enabled = opensMatrixWithSidebar(
       settings.inspect<boolean>(OPEN_WITH_SIDEBAR_SETTING),

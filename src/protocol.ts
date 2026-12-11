@@ -146,5 +146,6 @@ export type PowerShellAction = {
   type: 'powerShellAction';
   action: 'refresh' | 'openSettings' | 'resolve' | 'open' | 'delete' | 'copy' | 'reveal';
   id?: string;
+  generation?: number;
 };
 export type PowerShellProfilesToHost = { type: 'ready' } | PowerShellAction;

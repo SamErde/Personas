@@ -73,7 +73,10 @@ export class PowerShellService {
     const generation = ++this.generation;
     const discovered = await this.discover(effective.includeWindowsPowerShell);
     const initialEditions = cloneEditions(discovered);
-    for (const edition of initialEditions) await this.applyEditionCache(edition);
+    for (const edition of initialEditions) {
+      await this.applyEditionCache(edition);
+      this.deduplicateHomes(edition);
+    }
     const pending = initialEditions.filter(needsResolution);
     pending.forEach(edition => { edition.resolving = true; });
     const initial = await this.compose(initialEditions);
@@ -150,6 +153,7 @@ export class PowerShellService {
         );
       }
       this.applySuccessfulOutcomes(edition, directories);
+      this.deduplicateHomes(edition);
       if (directories.size > 1) {
         edition.userDirectory = undefined;
         edition.reason = disagreementReason;
@@ -347,6 +351,26 @@ export class PowerShellService {
     const paths = [path.posix,path.win32][windows]!;
     const normalized = paths.normalize(value);
     return [normalized,normalized.toLowerCase()][windows]!;
+  }
+
+  /** Launchers with the same resolved $PSHOME share one All Users profile set. */
+  private deduplicateHomes(edition: EditionInfo): void {
+    const byHome = new Map<string, EditionInfo['installations'][number]>();
+    const unresolved: EditionInfo['installations'] = [];
+    for (const installation of edition.installations) {
+      const home = installation.home;
+      if (!home) { unresolved.push(installation); continue; }
+      const key = this.directoryKey(home);
+      const existing = byHome.get(key);
+      if (!existing) { byHome.set(key, installation); continue; }
+      if (installation.channel === 'Preview' && existing.channel !== 'Preview') {
+        installation.readOnly ||= existing.readOnly;
+        byHome.set(key, installation);
+      } else {
+        existing.readOnly ||= installation.readOnly;
+      }
+    }
+    edition.installations = [...byHome.values(), ...unresolved];
   }
 
 }

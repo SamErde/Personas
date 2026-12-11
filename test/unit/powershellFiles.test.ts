@@ -1,12 +1,13 @@
 import { symlinksAvailable } from './symlinkCapability';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createProfile, inspectProfile, deleteProfile, nearestExistingDirectory } from '../../src/powershell/files';
 import type { ProfileLocation } from '../../src/powershell/profiles';
+vi.mock('node:fs/promises', {spy:true});
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, {recursive:true, force:true}); });
+afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await fs.rm(root, {recursive:true, force:true}); });
 it('creates an empty profile without overwriting a file that already exists', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
   const location: ProfileLocation = {id:'test', edition:'PowerShell 7', scope:'Current User', host:'Console', path:path.join(root,'nested','profile.ps1'), readOnly:false};
@@ -29,6 +30,22 @@ it('blocks deletion of unsaved files and never calls trash', async () => {
   })).rejects.toThrow('unsaved');
   expect(trashed).toBe(false);
   expect(await fs.readFile(location.path!, 'utf8')).toBe('keep me');
+});
+
+it('reports a direct profile file denied for reading as inaccessible', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
+  const file = path.join(root, 'profile.ps1');
+  await fs.writeFile(file, 'private');
+  const location: ProfileLocation = {id:'denied', edition:'PowerShell 7', scope:'Current User', host:'Console', path:file, readOnly:false};
+  const access = vi.spyOn(fs, 'access').mockImplementation(async requested => {
+    if (requested === file) throw Object.assign(new Error('access denied'), {code:'EACCES'});
+  });
+  try {
+    const row = await inspectProfile(location);
+    expect(row.state).toBe('inaccessible');
+    await expect(createProfile(location)).rejects.toThrow('access denied');
+    expect(await fs.readFile(file, 'utf8')).toBe('private');
+  } finally { access.mockRestore(); }
 });
 
 it.skipIf(!symlinksAvailable)('recognizes broken links and refuses to create over them', async () => {

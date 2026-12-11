@@ -224,7 +224,7 @@ The scenarios below cover the sidebar views.
 22. **PowerShell Profiles, files.** Select a missing profile and confirm Create and Open. Then check
     Copy Path, Reveal in File Manager, and Delete PowerShell Profile… (Move to Trash), which must refuse while the file has
     unsaved edits. A linked profile can be opened, but not trashed through the link.
-23. **PowerShell Profiles, discovery.** With runtime discovery on, verify the view first renders
+23. **PowerShell Profiles, discovery.** Record applicable cases in the [discovery validation matrix](powershell-discovery-validation.md). With runtime discovery on, verify the view first renders
     passive results, shows **Resolving profile locations…**, and then updates without blocking the
     other views. Force one probe to fail, verify watcher refreshes do not retry it, then verify
     **Run … to resolve** retries only that installation and **Refresh PowerShell Profiles** retries

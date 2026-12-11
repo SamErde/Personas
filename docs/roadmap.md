@@ -23,17 +23,13 @@ A Git persona is a saved, named Git identity that you can apply to the right rep
 
 ## PowerShell Profiles ([#163](https://github.com/SamErde/Personas/issues/163))
 
-- Research whether PowerShell Profiles can safely support the current WSL 2 Remote window
-  ([#182](https://github.com/SamErde/Personas/issues/182)).
-- Discover standard PowerShell Preview installations as part of the PowerShell 7 family
-  ([#183](https://github.com/SamErde/Personas/issues/183)).
+- Read-only PowerShell Profiles in the connected WSL 2 Remote window ([#182](https://github.com/SamErde/Personas/issues/182)). The first scope covers Home inventory, runtime opt-in, Copy Path, and Open in one remote tab. Create, reveal, watching, Trash, and linked profiles require separate validation.
 - Complete the finite discovery-validation matrix, distinguishing automated, hosted-integration,
   and live evidence ([#184](https://github.com/SamErde/Personas/issues/184)).
 
 ## Extension Matrix and cleanup ([#164](https://github.com/SamErde/Personas/issues/164))
 
 - Cleaning up stale profile folders and old versions of installed extensions.
-- Creating, deleting, and renaming profiles from Personas.
 - Showing translated extension display names.
 
 ## Waiting on VS Code

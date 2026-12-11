@@ -12,6 +12,7 @@ import { createCliRunner } from '../../../src/core/cliRunner';
 import {
   ExperimentalApplyToAllProfilesService,
   TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND,
+  isVerifiedApplyToAllProfilesVersion,
   toRuntimeExtensionCandidate,
   type RuntimeExtensionCandidate,
 } from '../../../src/core/experimentalApplyToAllProfiles';
@@ -283,76 +284,80 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       assert.strictEqual(effective.state, 'enabled');
       assert.ok(effective.runtimeUri, 'enabled fixture did not retain public runtime URI evidence');
 
-      const commands = await vscode.commands.getCommands(true);
-      const commandAvailable = commands.includes(TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND);
-      assert.ok(commandAvailable, 'minimum supported VS Code must expose the experimental command');
-      const fixture = vscode.extensions.getExtension('personas-tests.personas-hello-fixture');
-      assert.ok(fixture, 'installed fixture did not resolve through vscode.extensions.getExtension');
-      const asRuntime = (): RuntimeExtensionCandidate[] =>
-        vscode.extensions.all.map(toRuntimeExtensionCandidate);
-      const experimental = new ExperimentalApplyToAllProfilesService({
-        isEnabled: () => true,
-        readInventory: () => new InventoryService(testPaths(), io).getInventory(),
-        commandAvailable: async () => commandAvailable,
-        runtimeExtension: (extensionId) => asRuntime().find((extension) => extension.id === extensionId),
-        runtimeExtensions: asRuntime,
-        canonicalize: async (fsPath) => fs.realpathSync(fsPath),
-        extensionsDir,
-        platform: process.platform as Platform,
-        executeToggle: async (extensionId, location) => {
+      // Latest stable may be newer than the private command's verified range. The
+      // minimum-engine jobs still exercise this block on the supported version.
+      if (isVerifiedApplyToAllProfilesVersion(vscode.version)) {
+        const commands = await vscode.commands.getCommands(true);
+        const commandAvailable = commands.includes(TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND);
+        assert.ok(commandAvailable, 'verified VS Code version must expose the experimental command');
+        const fixture = vscode.extensions.getExtension('personas-tests.personas-hello-fixture');
+        assert.ok(fixture, 'installed fixture did not resolve through vscode.extensions.getExtension');
+        const asRuntime = (): RuntimeExtensionCandidate[] =>
+          vscode.extensions.all.map(toRuntimeExtensionCandidate);
+        const experimental = new ExperimentalApplyToAllProfilesService({
+          isEnabled: () => true,
+          readInventory: () => new InventoryService(testPaths(), io).getInventory(),
+          commandAvailable: async () => commandAvailable,
+          runtimeExtension: (extensionId) => asRuntime().find((extension) => extension.id === extensionId),
+          runtimeExtensions: asRuntime,
+          canonicalize: async (fsPath) => fs.realpathSync(fsPath),
+          extensionsDir,
+          platform: process.platform as Platform,
+          executeToggle: async (extensionId, location) => {
+            await vscode.commands.executeCommand(
+              TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND,
+              extensionId,
+              { location },
+            );
+          },
+        });
+
+        const availability = await experimental.availability(inventory);
+        let oneArgumentError: unknown;
+        try {
           await vscode.commands.executeCommand(
             TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND,
-            extensionId,
-            { location },
+            fixture.id,
           );
-        },
-      });
+        } catch (error) {
+          oneArgumentError = error;
+        }
+        assert.match(String(oneArgumentError), /location/);
+        inventory = await new InventoryService(testPaths(), io).getInventory();
+        assert.strictEqual(
+          inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
+          false,
+          'one-argument regression call changed application scope',
+        );
 
-      const availability = await experimental.availability(inventory);
-      let oneArgumentError: unknown;
-      try {
+        assert.ok(availability.eligibleExtensionIds.includes(fixture.id));
+        const confirm = async () => true;
+        const result = await experimental.apply(fixture.id, confirm);
+        assert.deepStrictEqual(result, { kind: 'applied', displayName: 'Localized Personas Hello Fixture' });
+        inventory = await new InventoryService(testPaths(), io).getInventory();
+        assert.strictEqual(
+          inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
+          true,
+        );
+        const alreadyApplied = await experimental.apply(fixture.id, confirm);
+        assert.deepStrictEqual(alreadyApplied, {
+          kind: 'alreadyApplied',
+          displayName: 'Localized Personas Hello Fixture',
+        });
+
+        // Restore the fixture to profile scope through the same sandbox command so the existing
+        // uninstall assertion below keeps exercising its original state.
         await vscode.commands.executeCommand(
           TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND,
           fixture.id,
+          { location: fixture.extensionUri },
         );
-      } catch (error) {
-        oneArgumentError = error;
+        inventory = await new InventoryService(testPaths(), io).getInventory();
+        assert.strictEqual(
+          inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
+          false,
+        );
       }
-      assert.match(String(oneArgumentError), /location/);
-      inventory = await new InventoryService(testPaths(), io).getInventory();
-      assert.strictEqual(
-        inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
-        false,
-        'one-argument regression call changed application scope',
-      );
-
-      assert.ok(availability.eligibleExtensionIds.includes(fixture.id));
-      const confirm = async () => true;
-      const result = await experimental.apply(fixture.id, confirm);
-      assert.deepStrictEqual(result, { kind: 'applied', displayName: 'Localized Personas Hello Fixture' });
-      inventory = await new InventoryService(testPaths(), io).getInventory();
-      assert.strictEqual(
-        inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
-        true,
-      );
-      const alreadyApplied = await experimental.apply(fixture.id, confirm);
-      assert.deepStrictEqual(alreadyApplied, {
-        kind: 'alreadyApplied',
-        displayName: 'Localized Personas Hello Fixture',
-      });
-
-      // Restore the fixture to profile scope through the same sandbox command so the existing
-      // uninstall assertion below keeps exercising its original state.
-      await vscode.commands.executeCommand(
-        TOGGLE_APPLY_TO_ALL_PROFILES_COMMAND,
-        fixture.id,
-        { location: fixture.extensionUri },
-      );
-      inventory = await new InventoryService(testPaths(), io).getInventory();
-      assert.strictEqual(
-        inventory.extensions.find((extension) => extension.id === fixture.id)?.applyToAllProfiles,
-        false,
-      );
 
       const uninstalledEvent = nextExtensionsChange();
       await mutations.uninstall('personas-tests.personas-hello-fixture');
@@ -377,6 +382,7 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       assert.ok(!before.includes('personas.home.focus'));
       await vscode.commands.executeCommand('personas.vscodeProfiles.focus');
       await vscode.commands.executeCommand('personas.powerShellProfiles.focus');
+      await vscode.commands.executeCommand('personas.gitConfiguration.focus');
       // Showing a view activates the extension in its own time; wait for it here. Activation
       // registers the commands behind the PowerShell Profiles title-bar buttons.
       await vscode.extensions.getExtension('SamErde.personas')!.activate();
@@ -396,11 +402,13 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
       execFileSync('git', ['-C', repository, 'config', '--local', 'user.name', 'Personas Fixture'], { env });
       const file = path.join(repository, 'note.txt');
       fs.writeFileSync(file, 'fixture');
-      await vscode.commands.executeCommand('personas.gitConfiguration.focus');
-      // Refocus the fixture after opening the contributed view. Headless workbenches can otherwise
-      // report no active editor while the view takes focus, making the repository lookup race.
-      await vscode.window.showTextDocument(vscode.Uri.file(file));
-      await vscode.commands.executeCommand('personas.gitConfiguration.refresh');
+      // The view contribution was exercised above; keep this fixture editor open while the
+      // command captures its repository, without another view-focus transition in this test.
+      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+      await waitFor(
+        () => comparableFsPath(vscode.window.activeTextEditor?.document.uri.fsPath ?? '') === comparableFsPath(file),
+        'Git fixture editor did not become active',
+      );
       await vscode.commands.executeCommand('personas.gitConfiguration.showEffective');
 
       const effective = vscode.window.activeTextEditor!.document;
@@ -431,14 +439,30 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         const row = service.snapshot.rows.find(item => item.scope === 'Current User' && item.host === 'Console')!;
         await controller.handle({type:'powerShellAction',action:'open',id:row.id});
         assert.strictEqual(confirmedPath, row.path);
-        const document = vscode.window.activeTextEditor!.document;
-        assert.strictEqual(comparableFsPath(document.uri.fsPath), comparableFsPath(row.path!));
+        const profilePath = row.path!;
+        assert.ok(fs.existsSync(profilePath), 'Open did not create the PowerShell fixture file');
+        const expectedPath = comparableFsPath(fs.realpathSync(profilePath));
+        let document: vscode.TextDocument | undefined;
+        try {
+          await waitFor(() => {
+            document = vscode.window.visibleTextEditors.map(editor => editor.document).find(candidate =>
+              candidate.uri.scheme === 'file' && fs.existsSync(candidate.uri.fsPath)
+              && comparableFsPath(fs.realpathSync(candidate.uri.fsPath)) === expectedPath);
+            return !!document;
+          }, 'PowerShell fixture did not appear in a visible editor after opening the profile');
+        } catch (error) {
+          const visible = vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString());
+          const open = vscode.workspace.textDocuments.map(candidate => candidate.uri.toString());
+          throw new Error(`Expected ${expectedPath}; visible editors: ${visible.join(', ')}; open documents: ${open.join(', ')}`, {cause:error});
+        }
+        assert.ok(document);
         const edit = new vscode.WorkspaceEdit();
         edit.insert(document.uri, new vscode.Position(0,0), '# unsaved');
         await vscode.workspace.applyEdit(edit);
         assert.ok(document.isDirty);
         await controller.handle({type:'powerShellAction',action:'delete',id:row.id});
         assert.strictEqual(fs.readFileSync(row.path!, 'utf8'), '');
+        await vscode.window.showTextDocument(document, {preview:false});
         await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
         await deleteProfile(row, {
           confirm: async () => true, isDirty: async () => false, canTrashLinks: false,

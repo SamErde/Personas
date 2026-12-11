@@ -6,7 +6,7 @@ export interface PowerShellPreferences {
 }
 
 export type Edition = 'PowerShell 7' | 'Windows PowerShell';
-export interface Installation { id: string; executable: string; home?: string; readOnly?: boolean }
+export interface Installation { id: string; executable: string; home?: string; readOnly?: boolean; channel?: 'Preview' }
 export interface EditionInfo {
   edition: Edition;
   userDirectory?: string;
@@ -24,13 +24,15 @@ export interface ProfileLocation {
   readOnly: boolean;
   reason?: string;
 }
-export type FileState = 'existing' | 'missing' | 'unresolved' | 'inaccessible' | 'brokenLink';
+export type FileState = 'existing' | 'missing' | 'unresolved' | 'inaccessible' | 'brokenLink' | 'linked';
 export interface ProfileRow extends ProfileLocation {
   state: FileState;
   target?: string;
   detail?: string;
+  actions?: ProfileAction[];
+  generation?: number;
 }
-export interface PowerShellInventory { editions: EditionInfo[]; rows: ProfileRow[]; error?: string }
+export interface PowerShellInventory { editions: EditionInfo[]; rows: ProfileRow[]; error?: string; wsl?: boolean }
 export type ProfileAction = 'open' | 'delete' | 'copy' | 'reveal';
 
 export function buildProfileLocations(platform: string, editions: EditionInfo[]): ProfileLocation[] {
