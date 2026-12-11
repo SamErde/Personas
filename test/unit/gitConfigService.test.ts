@@ -153,6 +153,35 @@ it('reports EMAIL for the role that falls back to it', async () => {
   });
 });
 
+it('recognizes mixed-case identity variables and probes the first EMAIL key on Windows', async () => {
+  const { repo, service } = await sandbox(() => '[user]\n\tname = Base\n', {
+    email: '',
+    Email: 'fallback@example.com',
+    Git_Author_Name: 'Environment Author',
+  });
+
+  const { identity } = await inspect(service, repo);
+  expect(identity.map(({ overrides }) => overrides)).toEqual(platform === 'win32' ? [
+    [{ role: 'author', kind: 'environment', source: 'GIT_AUTHOR_NAME' }],
+    [
+      { role: 'author', kind: 'environment', source: 'EMAIL' },
+      { role: 'committer', kind: 'environment', source: 'EMAIL' },
+    ],
+  ] : [undefined, undefined]);
+});
+
+it('does not use later case variants when the first Windows keys have no value', async () => {
+  const { repo, service } = await sandbox(() => '[user]\n\tname = Base\n', {
+    git_author_name: 'Unused Author',
+    Git_Author_Name: undefined,
+    email: 'unused@example.com',
+    Email: '',
+  });
+
+  const { identity } = await inspect(service, repo);
+  expect(identity.map(({ overrides }) => overrides)).toEqual([undefined, undefined]);
+});
+
 it.each([
   ['a configured email', base],
   ['an explicitly empty email', '[user]\n\tname = Base\n\temail =\n'],
