@@ -352,20 +352,23 @@ export class GitConfigService {
       if (env.get(variable) !== undefined) return { role, kind: 'environment', source: variable };
       if (configured) return { role, kind: 'config', source: key };
       if (!hasEmail && !emptyEmailKeys.length) return undefined;
-
-      // Ask Git whether it uses EMAIL, including when auto-detection is disabled. A marker
-      // identifies the source without comparing or displaying the user's email address.
-      const marker = 'personas-email-fallback@example.invalid';
-      const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, marker)
-        .catch(() => undefined);
-      if (result?.code !== 0) return undefined;
-      if (hasEmail && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
-      if (emptyEmailKeys.length && result.stdout.includes(' <> ')) return 'emptyEmail';
-      return undefined;
+      const fallback = await this.probeEmailFallback(git, cwd, role);
+      if (fallback === 'EMAIL') return hasEmail ? { role, kind: 'environment', source: 'EMAIL' } : undefined;
+      return fallback;
     }));
     const overrides = sources.filter((source) => source !== undefined && source !== 'emptyEmail');
     if (overrides.length) value.overrides = overrides;
-    if (sources.includes('emptyEmail')) value.emailFallbackSuppressedBy = emptyEmailKeys;
+    if (emptyEmailKeys.length && sources.includes('emptyEmail')) value.emailFallbackSuppressedBy = emptyEmailKeys;
+  }
+
+  /** Uses a marker to distinguish the EMAIL fallback without comparing or displaying the user's address. */
+  private async probeEmailFallback(git: GitRun, cwd: string, role: typeof identityRoles[number]): Promise<'EMAIL' | 'emptyEmail' | undefined> {
+    const marker = 'personas-email-fallback@example.invalid';
+    const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, marker).catch(() => undefined);
+    if (result?.code !== 0) return undefined;
+    if (result.stdout.includes(` <${marker}> `)) return 'EMAIL';
+    if (result.stdout.includes(' <> ')) return 'emptyEmail';
+    return undefined;
   }
 
   /**
