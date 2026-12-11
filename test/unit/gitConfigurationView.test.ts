@@ -242,6 +242,19 @@ it('names the role whose email fallback is suppressed and explains the cause', a
   expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
 });
 
+it('names both roles when an override leaves one email empty and suppresses the other fallback', async () => {
+  const configured = snapshot();
+  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email', emailEmpty: true }];
+  configured.identity[1]!.emailFallbackSuppression = { roles: ['committer'], keys: ['author.email'] };
+  const { view } = setup(configured);
+  await view.refresh();
+
+  const email = view.getTreeItem(view.getChildren()[1]!);
+  expect(email.description).toBe('not set · No email for author and committer');
+  expect(email.tooltip).toContain('Author uses author.email, which Git formats as an empty email');
+  expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
+});
+
 it('takes the repository of the active editor\'s file, else of the first workspace folder', async () => {
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.workspaceFolders = [at('code', 'other'), at('code', 'third')];

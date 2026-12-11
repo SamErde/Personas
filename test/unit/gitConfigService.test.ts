@@ -105,7 +105,7 @@ it('reports the environment variables Git uses for each role and keeps the confi
     ] },
     { key: 'user.email', value: 'base@example.com', overrides: [
       { role: 'author', source: 'GIT_AUTHOR_EMAIL' },
-      { role: 'committer', source: 'GIT_COMMITTER_EMAIL' },
+      { role: 'committer', source: 'GIT_COMMITTER_EMAIL', emailEmpty: true },
     ] },
   ]);
   expect((await inspect(service)).identity.every((value) => value.overrides === undefined)).toBe(true);
@@ -166,6 +166,24 @@ it.each([
   });
 });
 
+it.each([
+  ['author', 'committer'],
+  ['committer', 'author'],
+] as const)('reports the formatted empty email from whitespace-only %s config', async (configuredRole, otherRole) => {
+  const { repo, service, env } = await sandbox(() =>
+    `[user]\n\tname = Base\n[${configuredRole}]\n\temail = " "\n`, {
+    EMAIL: 'fallback@example.com',
+  });
+
+  expect(gitIdent(repo, env, 'AUTHOR')).toBe('Base <>');
+  expect(gitIdent(repo, env, 'COMMITTER')).toBe('Base <>');
+  expect((await inspect(service, repo)).identity[1]).toEqual({
+    key: 'user.email',
+    overrides: [{ role: configuredRole, kind: 'config', source: `${configuredRole}.email`, emailEmpty: true }],
+    emailFallbackSuppression: { roles: [otherRole], keys: [`${configuredRole}.email`] },
+  });
+});
+
 it('uses the repository configuration even when GIT_CONFIG points git config at a different file', async () => {
   const { root, repo, service, env } = await sandbox(() => base);
   const alternate = path.join(root, 'alternate.gitconfig');
@@ -191,6 +209,17 @@ it('reports EMAIL for the role that falls back to it', async () => {
       { role: 'committer', kind: 'environment', source: 'EMAIL' },
     ],
   });
+});
+
+it('reports the formatted empty email when Git selects a whitespace-only EMAIL fallback', async () => {
+  const { repo, service, env } = await sandbox(() => '[user]\n\tname = Base\n', { EMAIL: ' ' });
+
+  expect(gitIdent(repo, env, 'AUTHOR')).toBe('Base <>');
+  expect(gitIdent(repo, env, 'COMMITTER')).toBe('Base <>');
+  expect((await inspect(service, repo)).identity[1]?.overrides).toEqual([
+    { role: 'author', kind: 'environment', source: 'EMAIL', emailEmpty: true },
+    { role: 'committer', kind: 'environment', source: 'EMAIL', emailEmpty: true },
+  ]);
 });
 
 it('uses one Git environment snapshot per inspection', async () => {

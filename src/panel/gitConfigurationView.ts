@@ -283,25 +283,28 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   }
 }
 
-function identityWarning(value: GitIdentityValue): { summary: string; details: string[] } | undefined {
-  const overrides = value.overrides ?? [];
-  const suppressed = value.emailFallbackSuppression;
+function identityWarning({
+  overrides = [], emailFallbackSuppression: suppressed,
+}: GitIdentityValue): { summary: string; details: string[] } | undefined {
   if (!overrides.length && !suppressed) return undefined;
 
-  let summary = 'Identity override';
-  const details = overrides.map(({ role, source }) => {
+  const emptyRoles = overrides.filter(({ emailEmpty }) => emailEmpty).map(({ role }) => role);
+  const details = overrides.map(({ role, source, emailEmpty }) => {
     const label = role === 'author' ? 'Author' : 'Committer';
-    return `${label} uses ${source}`;
+    const detail = `${label} uses ${source}`;
+    return emailEmpty ? `${detail}, which Git formats as an empty email` : detail;
   });
   if (suppressed) {
     const roles = suppressed.roles.join(' and ');
     const label = roles.charAt(0).toUpperCase() + roles.slice(1);
-    summary = `No email for ${roles}`;
+    emptyRoles.push(...suppressed.roles);
     details.push(`${label} email fallback suppressed by ${suppressed.keys.join(', ')}`);
   }
   if (overrides.some((override) => override.kind === 'environment')) {
     details.push('Environment variables come from VS Code. A terminal can pass different values to Git.');
   }
+  const roles = [...new Set(emptyRoles)].sort().join(' and ');
+  const summary = roles ? `No email for ${roles}` : 'Identity override';
   return { summary, details };
 }
 

@@ -43,6 +43,7 @@ interface GitIdentityOverride {
   role: GitIdentityRole;
   kind: 'environment' | 'config';
   source: string;
+  emailEmpty?: true;
 }
 
 type GitIdentitySource = GitIdentityOverride | { role: GitIdentityRole; kind: 'emptyEmail' };
@@ -356,8 +357,12 @@ export class GitConfigService {
     const emailKeys = canFallBack ? roleConfig.filter(({ configured }) => configured !== undefined).map(({ key }) => key) : [];
     const results = await Promise.all(roleConfig.map(async ({ role, key, configured }): Promise<GitIdentitySource | undefined> => {
       const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
-      if (env.get(variable) !== undefined) return { role, kind: 'environment', source: variable };
-      if (configured) return { role, kind: 'config', source: key };
+      if (env.get(variable) !== undefined) {
+        return this.checkOverrideEmail(git, cwd, field, { role, kind: 'environment', source: variable });
+      }
+      if (configured) {
+        return this.checkOverrideEmail(git, cwd, field, { role, kind: 'config', source: key });
+      }
       if (!hasEmail && !emailKeys.length) return undefined;
       return this.probeEmailFallback(git, cwd, role, hasEmail);
     }));
@@ -370,14 +375,29 @@ export class GitConfigService {
     }
   }
 
+  /** Git can format a nonempty setting as an empty email address. */
+  private async checkOverrideEmail(
+    git: GitRun, cwd: string, field: 'name' | 'email', override: GitIdentityOverride,
+  ): Promise<GitIdentityOverride> {
+    if (field !== 'email') return override;
+    const identity = await this.readGitIdentity(git, cwd, override.role);
+    return identity?.includes(' <> ') ? { ...override, emailEmpty: true } : override;
+  }
+
   /** Uses a marker to distinguish the EMAIL fallback without comparing or displaying the user's address. */
   private async probeEmailFallback(git: GitRun, cwd: string, role: GitIdentityRole, hasEmail: boolean): Promise<GitIdentitySource | undefined> {
     const marker = 'personas-email-fallback@example.invalid';
-    const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, marker).catch(() => undefined);
-    if (result?.code !== 0) return undefined;
-    if (hasEmail && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
-    if (result.stdout.includes(' <> ')) return { role, kind: 'emptyEmail' };
+    const identity = await this.readGitIdentity(git, cwd, role, marker);
+    if (hasEmail && identity?.includes(` <${marker}> `)) {
+      return this.checkOverrideEmail(git, cwd, 'email', { role, kind: 'environment', source: 'EMAIL' });
+    }
+    if (identity?.includes(' <> ')) return { role, kind: 'emptyEmail' };
     return undefined;
+  }
+
+  private async readGitIdentity(git: GitRun, cwd: string, role: GitIdentityRole, probeEmail?: string): Promise<string | undefined> {
+    const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, probeEmail).catch(() => undefined);
+    return result?.code === 0 ? result.stdout : undefined;
   }
 
   /**
