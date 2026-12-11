@@ -38,9 +38,9 @@ const openableFile = 'personas.gitConfigFile';
 type Service = Pick<GitConfigService, 'inspect' | 'resolveRepository'>;
 
 /**
- * Git Configuration, one of Home's views: the Git identity in effect for the current repository
- * and the config files it comes from. Read-only. Personas opens these files in the editor and
- * never writes them.
+ * Git Configuration, one of Home's views: the configured identity, any overrides, and the
+ * config files for the current repository. Read-only. Personas opens these files in the editor
+ * and never writes them.
  */
 export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, vscode.Disposable {
   static readonly viewId = 'personas.gitConfiguration';
@@ -145,13 +145,27 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   private identityItem(value: GitIdentityValue): vscode.TreeItem {
     const item = new vscode.TreeItem(value.key);
     item.iconPath = new vscode.ThemeIcon(value.key === 'user.name' ? 'account' : 'mail');
-    if (value.value === undefined) {
-      item.description = 'not set';
-      return item;
+    item.description = 'not set';
+    if (value.value !== undefined) {
+      const source = [value.scope, value.file === undefined ? undefined : this.short(value.file)].filter((part) => part !== undefined);
+      item.description = `${value.value} · ${source.join(', ')}`;
+      item.tooltip = value.file ?? value.scope;
     }
-    const source = [value.scope, value.file === undefined ? undefined : this.short(value.file)].filter((part) => part !== undefined);
-    item.description = `${value.value} · ${source.join(', ')}`;
-    item.tooltip = value.file ?? value.scope;
+    if (value.overrides?.length) {
+      const warnings = value.overrides.map(({ role, source }) => {
+        const label = role === 'author' ? 'Author' : 'Committer';
+        return `${label} uses ${source}`;
+      });
+      const configured = item.description;
+      item.iconPath = new vscode.ThemeIcon('warning');
+      item.description = [...warnings, configured].join(' · ');
+      item.tooltip = [
+        ...warnings,
+        `Configured ${value.key} · ${configured}`,
+        value.file,
+        'Environment variables come from VS Code. A terminal can pass different values to Git.',
+      ].filter((part) => part !== undefined).join('\n');
+    }
     return item;
   }
 

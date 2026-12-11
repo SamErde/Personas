@@ -37,7 +37,16 @@ export type GitConfigInclude = {
 
 export type GitConfigFile = { scope: string; path: string; includes: GitConfigInclude[] };
 
-export type GitIdentityValue = { key: 'user.name' | 'user.email'; value?: string; scope?: string; file?: string };
+const identityRoles = ['author', 'committer'] as const;
+type GitIdentityOverride = { role: typeof identityRoles[number]; source: string };
+
+export type GitIdentityValue = {
+  key: 'user.name' | 'user.email';
+  value?: string;
+  scope?: string;
+  file?: string;
+  overrides?: GitIdentityOverride[];
+};
 
 export type GitRepository = { name: string; root: string; gitDir: string };
 
@@ -87,10 +96,16 @@ export function withoutRepositoryOverrides(env: NodeJS.ProcessEnv, platform: str
   return Object.fromEntries(Object.entries(env).filter(([name]) => !named(name)));
 }
 
+/** As when Node spawns Git, the first case-insensitive match wins on Windows. */
+function environmentKey(env: NodeJS.ProcessEnv, name: string): string {
+  if (process.platform !== 'win32') return name;
+  return Object.keys(env).sort().find((candidate) => candidate.toUpperCase() === name) ?? name;
+}
+
 class GitMissingError extends Error {}
 
 /** Runs Git in `cwd`. With `discover` off, Git does not look for a repository around `cwd`. */
-type GitRun = (args: string[], cwd: string, discover?: boolean) => Promise<CliResult>;
+type GitRun = (args: string[], cwd: string, discover?: boolean, extraEnv?: NodeJS.ProcessEnv) => Promise<CliResult>;
 
 /** Splits `git config --list --show-origin --show-scope -z` output: scope, origin, then key and value. */
 function parseEntries(stdout: string, cwd: string): GitConfigEntry[] {
@@ -217,7 +232,10 @@ export class GitConfigService {
     // without finding one around `cwd`. A home folder that is itself a repository would
     // otherwise decide which `includeIf` rules apply.
     const outside = { ...base, GIT_DIR: path.join(this.home, '.personas-no-repository') };
-    return (args, cwd, discover = true) => this.options.run(executable, args, { cwd, env: discover ? base : outside });
+    return (args, cwd, discover = true, extraEnv) => {
+      const env = discover ? base : outside;
+      return this.options.run(executable, args, { cwd, env: extraEnv ? { ...env, ...extraEnv } : env });
+    };
   }
 
   /**
@@ -279,13 +297,43 @@ export class GitConfigService {
     const named = await this.expandNamedUsers(git, entries, cwd);
     const tree = buildFileTree(entries, (written, includingFile) => named.get(written) ?? this.resolveInclude(written, includingFile));
     await this.setStatuses(git, tree.occurrences, repository !== undefined, cwd);
+    const identity = [identityValue(entries, 'user.name'), identityValue(entries, 'user.email')];
+    if (repository) await Promise.all(identity.map((value) => this.setIdentityOverrides(git, cwd, entries, value)));
     return {
       kind: 'ok',
       ...(repository ? { repository } : {}),
-      identity: [identityValue(entries, 'user.name'), identityValue(entries, 'user.email')],
+      identity,
       files: tree.files,
       entries,
     };
+  }
+
+  private async setIdentityOverrides(
+    git: GitRun,
+    cwd: string,
+    entries: readonly GitConfigEntry[],
+    value: GitIdentityValue,
+  ): Promise<void> {
+    const env = this.options.env ?? process.env;
+    const emailKey = environmentKey(env, 'EMAIL');
+    const field = value.key === 'user.name' ? 'name' : 'email';
+    const sources = await Promise.all(identityRoles.map(async (role): Promise<GitIdentityOverride | undefined> => {
+      const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
+      if (env[environmentKey(env, variable)] !== undefined) return { role, source: variable };
+      const key = `${role}.${field}`;
+      if (entries.some((entry) => entry.key === key && entry.value !== undefined)) return { role, source: key };
+      if (field !== 'email' || value.value !== undefined || !env[emailKey]) return undefined;
+
+      // Ask Git whether it uses EMAIL, including when auto-detection is disabled. A marker
+      // identifies the source without comparing or displaying the user's email address.
+      const marker = 'personas-email-fallback@example.invalid';
+      const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, { [emailKey]: marker })
+        .catch(() => undefined);
+      if (result?.code === 0 && result.stdout.includes(` <${marker}> `)) return { role, source: 'EMAIL' };
+      return undefined;
+    }));
+    const overrides = sources.filter((source) => source !== undefined);
+    if (overrides.length) value.overrides = overrides;
   }
 
   /**

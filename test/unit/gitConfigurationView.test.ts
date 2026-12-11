@@ -176,6 +176,26 @@ it('shows the effective identity with its source, then the config files with the
   ]);
 });
 
+it('warns on the affected identity rows and names what Git uses for each role', async () => {
+  const configured = snapshot();
+  configured.identity[0]!.overrides = [{ role: 'author', source: 'GIT_AUTHOR_NAME' }];
+  configured.identity[1]!.overrides = [
+    { role: 'author', source: 'author.email' },
+    { role: 'committer', source: 'GIT_COMMITTER_EMAIL' },
+  ];
+  const { view } = setup(configured);
+  await view.refresh();
+
+  expect(rows(view).slice(0, 2)).toEqual([
+    ['user.name', 'Author uses GIT_AUTHOR_NAME · Base · global, ~/.gitconfig', false],
+    ['user.email', 'Author uses author.email · Committer uses GIT_COMMITTER_EMAIL · not set', false],
+  ]);
+  const name = view.getTreeItem(view.getChildren()[0]!);
+  expect(name.iconPath).toMatchObject({ id: 'warning' });
+  expect(name.tooltip).toContain('Environment variables come from VS Code');
+  expect(name.tooltip).toContain(globalFile);
+});
+
 it('takes the repository of the active editor\'s file, else of the first workspace folder', async () => {
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.workspaceFolders = [at('code', 'other'), at('code', 'third')];

@@ -35,10 +35,14 @@ async function sandbox(globalConfig: (dirs: { home: string; repo: string }) => s
   const repo = path.join(root, 'repo');
   await fs.mkdir(home);
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
+  const inherited = withoutRepositoryOverrides(process.env);
+  for (const name of Object.keys(inherited)) {
+    if (/^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|EMAIL)$/i.test(name)) delete inherited[name];
+  }
   const env: NodeJS.ProcessEnv = {
     // No repository the caller's environment names: every `git init` and `git config --local` a
     // test runs with this environment must land in the sandbox, never in the caller's repository.
-    ...withoutRepositoryOverrides(process.env),
+    ...inherited,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
     HOME: home,
@@ -77,6 +81,68 @@ it('reports the effective identity with the file each value comes from', async (
     { key: 'user.name', value: 'Base', scope: 'global', file: path.join(home, '.gitconfig') },
     { key: 'user.email', value: 'work@example.com', scope: 'global', file: path.join(home, 'work.inc') },
   ]);
+});
+
+it('reports the environment variables Git uses for each role and keeps the configured identity', async () => {
+  const { repo, service } = await sandbox(() => base, {
+    GIT_AUTHOR_NAME: 'Author Name',
+    GIT_AUTHOR_EMAIL: 'author@example.com',
+    GIT_COMMITTER_NAME: 'Committer Name',
+    GIT_COMMITTER_EMAIL: '',
+    EMAIL: 'unused@example.com',
+  });
+
+  expect((await inspect(service, repo)).identity).toMatchObject([
+    { key: 'user.name', value: 'Base', overrides: [
+      { role: 'author', source: 'GIT_AUTHOR_NAME' },
+      { role: 'committer', source: 'GIT_COMMITTER_NAME' },
+    ] },
+    { key: 'user.email', value: 'base@example.com', overrides: [
+      { role: 'author', source: 'GIT_AUTHOR_EMAIL' },
+      { role: 'committer', source: 'GIT_COMMITTER_EMAIL' },
+    ] },
+  ]);
+  expect((await inspect(service)).identity.every((value) => value.overrides === undefined)).toBe(true);
+});
+
+it('reports role-specific config when a higher-priority environment variable is absent', async () => {
+  const { repo, service } = await sandbox(() =>
+    `${base}[author]\n\tname = Config Author\n\temail = author@example.com\n[committer]\n\temail = committer@example.com\n`, {
+    GIT_AUTHOR_NAME: 'Environment Author',
+  });
+
+  expect((await inspect(service, repo)).identity).toMatchObject([
+    { key: 'user.name', overrides: [{ role: 'author', source: 'GIT_AUTHOR_NAME' }] },
+    { key: 'user.email', overrides: [
+      { role: 'author', source: 'author.email' },
+      { role: 'committer', source: 'committer.email' },
+    ] },
+  ]);
+});
+
+it('reports EMAIL for the role that falls back to it', async () => {
+  const { repo, service } = await sandbox(() => '[user]\n\tname = Base\n', {
+    GIT_AUTHOR_EMAIL: 'author@example.com',
+    EMAIL: 'fallback@example.com',
+  });
+
+  expect((await inspect(service, repo)).identity[1]).toEqual({
+    key: 'user.email',
+    overrides: [
+      { role: 'author', source: 'GIT_AUTHOR_EMAIL' },
+      { role: 'committer', source: 'EMAIL' },
+    ],
+  });
+});
+
+it.each([
+  ['a configured email', base],
+  ['an explicitly empty email', '[user]\n\tname = Base\n\temail =\n'],
+  ['user.useConfigOnly', '[user]\n\tname = Base\n\tuseConfigOnly = true\n'],
+])('does not report the EMAIL fallback with %s', async (_reason, config) => {
+  const { repo, service } = await sandbox(() => config, { EMAIL: 'unused@example.com' });
+
+  expect((await inspect(service, repo)).identity[1]?.overrides).toBeUndefined();
 });
 
 it('lists the config files by scope and nests each include under its parent with its status', async () => {
