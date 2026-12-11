@@ -38,7 +38,11 @@ export type GitConfigInclude = {
 export type GitConfigFile = { scope: string; path: string; includes: GitConfigInclude[] };
 
 const identityRoles = ['author', 'committer'] as const;
-type GitIdentityOverride = { role: typeof identityRoles[number]; source: string };
+type GitIdentityOverride = {
+  role: typeof identityRoles[number];
+  kind: 'environment' | 'config';
+  source: string;
+};
 
 export type GitIdentityValue = {
   key: 'user.name' | 'user.email';
@@ -87,12 +91,14 @@ const statusReadsAtOnce = 8;
 /** Environment variables that tell Git which repository to use, whatever folder it runs in. */
 const repositoryOverrides = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_NAMESPACE'];
 
+const environmentName = (name: string, platform: string = process.platform) => platform === 'win32' ? name.toUpperCase() : name;
+
 /**
  * A copy of `env` without the variables that name a repository. Windows variable names ignore
  * case, and a copy is a plain object that no longer does, so there they are matched in any case.
  */
 export function withoutRepositoryOverrides(env: NodeJS.ProcessEnv, platform: string = process.platform): NodeJS.ProcessEnv {
-  const named = (name: string) => repositoryOverrides.includes(platform === 'win32' ? name.toUpperCase() : name);
+  const named = (name: string) => repositoryOverrides.includes(environmentName(name, platform));
   return Object.fromEntries(Object.entries(env).filter(([name]) => !named(name)));
 }
 
@@ -228,6 +234,10 @@ export class GitConfigService {
     if (executable === undefined) throw new GitMissingError();
     // An inherited repository location would answer for whatever folder Git is run in.
     const base = withoutRepositoryOverrides(this.options.env ?? process.env);
+    // GIT_CONFIG redirects the config command to a single file; commit and var ignore it.
+    for (const name of Object.keys(base)) {
+      if (environmentName(name) === 'GIT_CONFIG') delete base[name];
+    }
     // Pointed at a repository that does not exist, Git reads system and global configuration
     // without finding one around `cwd`. A home folder that is itself a repository would
     // otherwise decide which `includeIf` rules apply.
@@ -319,9 +329,9 @@ export class GitConfigService {
     const field = value.key === 'user.name' ? 'name' : 'email';
     const sources = await Promise.all(identityRoles.map(async (role): Promise<GitIdentityOverride | undefined> => {
       const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
-      if (env[environmentKey(env, variable)] !== undefined) return { role, source: variable };
+      if (env[environmentKey(env, variable)] !== undefined) return { role, kind: 'environment', source: variable };
       const key = `${role}.${field}`;
-      if (entries.some((entry) => entry.key === key && entry.value !== undefined)) return { role, source: key };
+      if (lastConfigEntry(entries, key)?.value) return { role, kind: 'config', source: key };
       if (field !== 'email' || value.value !== undefined || !env[emailKey]) return undefined;
 
       // Ask Git whether it uses EMAIL, including when auto-detection is disabled. A marker
@@ -329,7 +339,7 @@ export class GitConfigService {
       const marker = 'personas-email-fallback@example.invalid';
       const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, { [emailKey]: marker })
         .catch(() => undefined);
-      if (result?.code === 0 && result.stdout.includes(` <${marker}> `)) return { role, source: 'EMAIL' };
+      if (result?.code === 0 && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
       return undefined;
     }));
     const overrides = sources.filter((source) => source !== undefined);
@@ -382,9 +392,13 @@ export class GitConfigService {
   }
 }
 
-function identityValue(entries: readonly GitConfigEntry[], key: GitIdentityValue['key']): GitIdentityValue {
+function lastConfigEntry(entries: readonly GitConfigEntry[], key: string): GitConfigEntry | undefined {
   // The last value Git reads is the one in effect.
-  const entry = entries.filter((candidate) => candidate.key === key).at(-1);
+  return entries.filter((candidate) => candidate.key === key).at(-1);
+}
+
+function identityValue(entries: readonly GitConfigEntry[], key: GitIdentityValue['key']): GitIdentityValue {
+  const entry = lastConfigEntry(entries, key);
   if (!entry) return { key };
   return {
     key,

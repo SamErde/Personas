@@ -37,7 +37,7 @@ async function sandbox(globalConfig: (dirs: { home: string; repo: string }) => s
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
   const inherited = withoutRepositoryOverrides(process.env);
   for (const name of Object.keys(inherited)) {
-    if (/^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|EMAIL)$/i.test(name)) delete inherited[name];
+    if (/^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|EMAIL|GIT_CONFIG)$/i.test(name)) delete inherited[name];
   }
   const env: NodeJS.ProcessEnv = {
     // No repository the caller's environment names: every `git init` and `git config --local` a
@@ -120,6 +120,24 @@ it('reports role-specific config when a higher-priority environment variable is 
   ]);
 });
 
+it('keeps the configured user identity when the last role-specific values are empty', async () => {
+  const { repo, service } = await sandbox(() =>
+    `${base}[author]\n\tname = Previous\n\temail = previous@example.com\n\tname =\n\temail =\n`);
+
+  expect((await inspect(service, repo)).identity.map(({ overrides }) => overrides)).toEqual([undefined, undefined]);
+});
+
+it('uses the repository configuration even when GIT_CONFIG points git config at a different file', async () => {
+  const { root, repo, service, env } = await sandbox(() => base);
+  const alternate = path.join(root, 'alternate.gitconfig');
+  await fs.writeFile(alternate, '[author]\n\tname = Only In Alternate File\n');
+  env['GIT_CONFIG'] = alternate;
+
+  const { identity } = await inspect(service, repo);
+  expect(identity[0]).toMatchObject({ key: 'user.name', value: 'Base' });
+  expect(identity[0]?.overrides).toBeUndefined();
+});
+
 it('reports EMAIL for the role that falls back to it', async () => {
   const { repo, service } = await sandbox(() => '[user]\n\tname = Base\n', {
     GIT_AUTHOR_EMAIL: 'author@example.com',
@@ -129,8 +147,8 @@ it('reports EMAIL for the role that falls back to it', async () => {
   expect((await inspect(service, repo)).identity[1]).toEqual({
     key: 'user.email',
     overrides: [
-      { role: 'author', source: 'GIT_AUTHOR_EMAIL' },
-      { role: 'committer', source: 'EMAIL' },
+      { role: 'author', kind: 'environment', source: 'GIT_AUTHOR_EMAIL' },
+      { role: 'committer', kind: 'environment', source: 'EMAIL' },
     ],
   });
 });

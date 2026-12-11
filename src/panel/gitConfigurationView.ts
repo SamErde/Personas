@@ -159,12 +159,15 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
       const configured = item.description;
       item.iconPath = new vscode.ThemeIcon('warning');
       item.description = [...warnings, configured].join(' · ');
-      item.tooltip = [
+      const details = [
         ...warnings,
         `Configured ${value.key} · ${configured}`,
         value.file,
-        'Environment variables come from VS Code. A terminal can pass different values to Git.',
-      ].filter((part) => part !== undefined).join('\n');
+      ];
+      if (value.overrides.some((override) => override.kind === 'environment')) {
+        details.push('Environment variables come from VS Code. A terminal can pass different values to Git.');
+      }
+      item.tooltip = details.filter((part) => part !== undefined).join('\n');
     }
     return item;
   }

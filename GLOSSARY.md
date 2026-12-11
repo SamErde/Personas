@@ -11,7 +11,7 @@ One person's identity setup across their tools, made up of tool-specific parts s
 _Avoid_: using "persona" for a VS Code profile
 
 **Git persona**:
-A saved, named Git commit identity: a display name plus a Git `user.name` and `user.email`. Planned (ADR-0002, #162); today the Git Configuration view shows the identity in effect, which is stage 1.
+A saved, named Git commit identity consisting of a display name, a Git `user.name`, and a `user.email`. Saving Git personas is planned (ADR-0002, #162). The Git Configuration view is stage 1.
 _Avoid_: identity profile, Git profile
 
 ### VS Code profiles and extensions
@@ -104,7 +104,7 @@ The Personas sidebar, made up of one view per area: VS Code Profiles, PowerShell
 _Avoid_: welcome view, dashboard
 
 **Git Configuration**:
-The Home view that shows the Git identity in effect for the current repository and the config files it comes from. Read-only.
+The read-only Home view that shows the current repository's configured Git identity, its config files, and any author or committer overrides.
 _Avoid_: gitconfig pane, Git settings
 
 **Extension Matrix**:
