@@ -173,7 +173,7 @@ not search PATH or custom installation folders.
 The Git Configuration view answers one question: which Git configuration is in effect here, and where does it come from? It is the first stage of Git personas; saving and applying named identities is [planned](roadmap.md).
 
 - **Current repository.** This is the repository that contains the file in the active editor, or else the first workspace folder. Its name appears in the view's title.
-- **Identity.** The view shows the configured `user.name` and `user.email` and the file each comes from. Hover over a warning to see which environment variable or role-specific Git config key applies. The email row also warns when an empty role-specific setting suppresses Git's email fallback. Environment warnings reflect what VS Code passes to Git. A terminal can pass different values.
+- **Identity.** The view shows the configured `user.name` and `user.email` and the file each comes from. Hover over a warning to see which environment variable or role-specific Git config key applies. The email row also names any role whose email Git leaves empty because a role-specific setting suppresses fallback. Environment warnings reflect what VS Code passes to Git. A terminal can pass different values.
 - **Config files.** It then lists the system, global, local, and worktree config files that hold values. Every `include` and `includeIf` file is nested under the file that names it, with the condition as written and one of these statuses:
   - **Applied:** Git takes values from the file for the current repository.
   - **Not applied here:** the file has values, but none are in effect.

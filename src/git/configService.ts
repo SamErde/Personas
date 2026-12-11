@@ -38,10 +38,18 @@ export type GitConfigInclude = {
 export type GitConfigFile = { scope: string; path: string; includes: GitConfigInclude[] };
 
 const identityRoles = ['author', 'committer'] as const;
+type GitIdentityRole = typeof identityRoles[number];
 interface GitIdentityOverride {
-  role: typeof identityRoles[number];
+  role: GitIdentityRole;
   kind: 'environment' | 'config';
   source: string;
+}
+
+type GitIdentitySource = GitIdentityOverride | { role: GitIdentityRole; kind: 'emptyEmail' };
+
+interface GitEmailFallbackSuppression {
+  roles: GitIdentityRole[];
+  keys: string[];
 }
 
 export interface GitIdentityValue {
@@ -50,8 +58,7 @@ export interface GitIdentityValue {
   scope?: string;
   file?: string;
   overrides?: GitIdentityOverride[];
-  /** Empty role-specific config keys that leave Git without an email fallback. */
-  emailFallbackSuppressedBy?: string[];
+  emailFallbackSuppression?: GitEmailFallbackSuppression;
 }
 
 export type GitRepository = { name: string; root: string; gitDir: string };
@@ -345,29 +352,31 @@ export class GitConfigService {
     });
     const canFallBack = field === 'email' && value.value === undefined;
     const hasEmail = canFallBack && Boolean(env.get('EMAIL'));
-    // An empty role-specific email can suppress autodetection for either role.
-    const emptyEmailKeys = canFallBack ? roleConfig.filter(({ configured }) => configured === '').map(({ key }) => key) : [];
-    const sources = await Promise.all(roleConfig.map(async ({ role, key, configured }): Promise<GitIdentityOverride | 'emptyEmail' | undefined> => {
+    // A role-specific email setting can suppress autodetection for either role, even when the value is empty.
+    const emailKeys = canFallBack ? roleConfig.filter(({ configured }) => configured !== undefined).map(({ key }) => key) : [];
+    const results = await Promise.all(roleConfig.map(async ({ role, key, configured }): Promise<GitIdentitySource | undefined> => {
       const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
       if (env.get(variable) !== undefined) return { role, kind: 'environment', source: variable };
       if (configured) return { role, kind: 'config', source: key };
-      if (!hasEmail && !emptyEmailKeys.length) return undefined;
-      const fallback = await this.probeEmailFallback(git, cwd, role);
-      if (fallback === 'EMAIL') return hasEmail ? { role, kind: 'environment', source: 'EMAIL' } : undefined;
-      return fallback;
+      if (!hasEmail && !emailKeys.length) return undefined;
+      return this.probeEmailFallback(git, cwd, role, hasEmail);
     }));
-    const overrides = sources.filter((source) => source !== undefined && source !== 'emptyEmail');
+    const sources = results.filter((result) => result !== undefined);
+    const overrides = sources.filter((source) => source.kind !== 'emptyEmail');
     if (overrides.length) value.overrides = overrides;
-    if (emptyEmailKeys.length && sources.includes('emptyEmail')) value.emailFallbackSuppressedBy = emptyEmailKeys;
+    const rolesWithoutEmail = sources.filter((source) => source.kind === 'emptyEmail').map(({ role }) => role);
+    if (emailKeys.length && rolesWithoutEmail.length) {
+      value.emailFallbackSuppression = { roles: rolesWithoutEmail, keys: emailKeys };
+    }
   }
 
   /** Uses a marker to distinguish the EMAIL fallback without comparing or displaying the user's address. */
-  private async probeEmailFallback(git: GitRun, cwd: string, role: typeof identityRoles[number]): Promise<'EMAIL' | 'emptyEmail' | undefined> {
+  private async probeEmailFallback(git: GitRun, cwd: string, role: GitIdentityRole, hasEmail: boolean): Promise<GitIdentitySource | undefined> {
     const marker = 'personas-email-fallback@example.invalid';
     const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, marker).catch(() => undefined);
     if (result?.code !== 0) return undefined;
-    if (result.stdout.includes(` <${marker}> `)) return 'EMAIL';
-    if (result.stdout.includes(' <> ')) return 'emptyEmail';
+    if (hasEmail && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
+    if (result.stdout.includes(' <> ')) return { role, kind: 'emptyEmail' };
     return undefined;
   }
 

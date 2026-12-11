@@ -214,11 +214,12 @@ it('warns on the affected identity rows and names what Git uses for each role', 
   await view.refresh();
 
   expect(rows(view).slice(0, 2)).toEqual([
-    ['user.name', 'Base · global, ~/.gitconfig · Author uses author.name', false],
-    ['user.email', 'not set · Author uses author.email · Committer uses GIT_COMMITTER_EMAIL', false],
+    ['user.name', 'Base · Identity override · global, ~/.gitconfig', false],
+    ['user.email', 'not set · Identity override', false],
   ]);
   const name = view.getTreeItem(view.getChildren()[0]!);
   expect(name.iconPath).toMatchObject({ id: 'warning' });
+  expect(name.tooltip).toContain('Author uses author.name');
   expect(name.tooltip).not.toContain('Environment variables come from VS Code');
   expect(name.tooltip).toContain(globalFile);
   const email = view.getTreeItem(view.getChildren()[1]!);
@@ -227,16 +228,18 @@ it('warns on the affected identity rows and names what Git uses for each role', 
   expect(email.tooltip).toContain('Environment variables come from VS Code');
 });
 
-it('explains when an empty role-specific email setting suppresses Git email fallback', async () => {
+it('names the role whose email fallback is suppressed and explains the cause', async () => {
   const configured = snapshot();
-  configured.identity[1]!.emailFallbackSuppressedBy = ['author.email'];
+  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email' }];
+  configured.identity[1]!.emailFallbackSuppression = { roles: ['committer'], keys: ['author.email'] };
   const { view } = setup(configured);
   await view.refresh();
 
   const email = view.getTreeItem(view.getChildren()[1]!);
   expect(email.iconPath).toMatchObject({ id: 'warning' });
-  expect(email.description).toBe('not set · Git email fallback suppressed by empty author.email');
-  expect(email.tooltip).toContain('Git email fallback suppressed by empty author.email');
+  expect(email.description).toBe('not set · No email for committer');
+  expect(email.tooltip).toContain('Author uses author.email');
+  expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
 });
 
 it('takes the repository of the active editor\'s file, else of the first workspace folder', async () => {

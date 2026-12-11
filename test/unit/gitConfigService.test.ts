@@ -35,7 +35,7 @@ async function sandbox(globalConfig: (dirs: { home: string; repo: string }) => s
   const repo = path.join(root, 'repo');
   await fs.mkdir(home);
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
-  const identityVariables = /^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|EMAIL|GIT_CONFIG)$/i;
+  const identityVariables = /^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|EMAIL|GIT_CONFIG(?:_PARAMETERS)?)$/i;
   const inherited = Object.fromEntries(Object.entries(withoutRepositoryOverrides(process.env))
     .filter(([name]) => !identityVariables.test(name)));
   const env: NodeJS.ProcessEnv = {
@@ -132,7 +132,7 @@ it('keeps the configured user identity when the last role-specific values are em
 
   const { identity } = await inspect(service, repo);
   expect(identity.map(({ overrides }) => overrides)).toEqual([undefined, undefined]);
-  expect(identity[1]).not.toHaveProperty('emailFallbackSuppressedBy');
+  expect(identity[1]).not.toHaveProperty('emailFallbackSuppression');
 });
 
 it.each(['author', 'committer'])('reports when an empty %s email setting suppresses the fallback', async (role) => {
@@ -144,7 +144,25 @@ it.each(['author', 'committer'])('reports when an empty %s email setting suppres
   expect(gitIdent(repo, env, 'COMMITTER')).toBe('Base <>');
   expect((await inspect(service, repo)).identity[1]).toEqual({
     key: 'user.email',
-    emailFallbackSuppressedBy: [`${role}.email`],
+    emailFallbackSuppression: { roles: ['author', 'committer'], keys: [`${role}.email`] },
+  });
+});
+
+it.each([
+  ['author', 'committer'],
+  ['committer', 'author'],
+] as const)('reports when %s email config suppresses the %s fallback', async (configuredRole, affectedRole) => {
+  const { repo, service, env } = await sandbox(() =>
+    `[user]\n\tname = Base\n[${configuredRole}]\n\temail = configured@example.com\n`, {
+    EMAIL: 'fallback@example.com',
+  });
+
+  expect(gitIdent(repo, env, 'AUTHOR')).toBe(configuredRole === 'author' ? 'Base <configured@example.com>' : 'Base <>');
+  expect(gitIdent(repo, env, 'COMMITTER')).toBe(configuredRole === 'committer' ? 'Base <configured@example.com>' : 'Base <>');
+  expect((await inspect(service, repo)).identity[1]).toEqual({
+    key: 'user.email',
+    overrides: [{ role: configuredRole, kind: 'config', source: `${configuredRole}.email` }],
+    emailFallbackSuppression: { roles: [affectedRole], keys: [`${configuredRole}.email`] },
   });
 });
 
@@ -160,6 +178,7 @@ it('uses the repository configuration even when GIT_CONFIG points git config at 
 });
 
 it('reports EMAIL for the role that falls back to it', async () => {
+  vi.stubEnv('GIT_CONFIG_PARAMETERS', "'user.email=inherited@example.com'");
   const { repo, service } = await sandbox(() => '[user]\n\tname = Base\n', {
     GIT_AUTHOR_EMAIL: 'author@example.com',
     EMAIL: 'fallback@example.com',

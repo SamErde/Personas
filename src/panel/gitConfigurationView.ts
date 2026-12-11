@@ -157,31 +157,18 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   private identityItem(value: GitIdentityValue): vscode.TreeItem {
     const item = new vscode.TreeItem(value.key);
     item.iconPath = new vscode.ThemeIcon(value.key === 'user.name' ? 'account' : 'mail');
-    item.description = 'not set';
+    const configured = value.value ?? 'not set';
+    let provenance: string | undefined;
     if (value.value !== undefined) {
       const source = [value.scope, value.file === undefined ? undefined : this.short(value.file)].filter((part) => part !== undefined);
-      item.description = `${value.value} · ${source.join(', ')}`;
+      provenance = source.join(', ');
       item.tooltip = value.file ?? value.scope;
     }
-    const warnings = value.overrides?.map(({ role, source }) => {
-      const label = role === 'author' ? 'Author' : 'Committer';
-      return `${label} uses ${source}`;
-    }) ?? [];
-    if (value.emailFallbackSuppressedBy?.length) {
-      warnings.push(`Git email fallback suppressed by empty ${value.emailFallbackSuppressedBy.join(', ')}`);
-    }
-    if (warnings.length) {
-      const configured = item.description;
+    const warning = identityWarning(value);
+    item.description = [configured, warning?.summary, provenance].filter((part) => part !== undefined).join(' · ');
+    if (warning) {
       item.iconPath = new vscode.ThemeIcon('warning');
-      item.description = [configured, ...warnings].join(' · ');
-      const details = [
-        ...warnings,
-        `Configured ${value.key} · ${configured}`,
-        value.file,
-      ];
-      if (value.overrides?.some((override) => override.kind === 'environment')) {
-        details.push('Environment variables come from VS Code. A terminal can pass different values to Git.');
-      }
+      const details = [...warning.details, `Configured ${value.key} · ${configured}`, value.scope, value.file];
       item.tooltip = details.filter((part) => part !== undefined).join('\n');
     }
     return item;
@@ -294,6 +281,28 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
     this.stopWatching();
     for (const item of this.subscriptions) item.dispose();
   }
+}
+
+function identityWarning(value: GitIdentityValue): { summary: string; details: string[] } | undefined {
+  const overrides = value.overrides ?? [];
+  const suppressed = value.emailFallbackSuppression;
+  if (!overrides.length && !suppressed) return undefined;
+
+  let summary = 'Identity override';
+  const details = overrides.map(({ role, source }) => {
+    const label = role === 'author' ? 'Author' : 'Committer';
+    return `${label} uses ${source}`;
+  });
+  if (suppressed) {
+    const roles = suppressed.roles.join(' and ');
+    const label = roles.charAt(0).toUpperCase() + roles.slice(1);
+    summary = `No email for ${roles}`;
+    details.push(`${label} email fallback suppressed by ${suppressed.keys.join(', ')}`);
+  }
+  if (overrides.some((override) => override.kind === 'environment')) {
+    details.push('Environment variables come from VS Code. A terminal can pass different values to Git.');
+  }
+  return { summary, details };
 }
 
 const fileKey = (file: string) => fsPathKey(file, process.platform as Platform);
