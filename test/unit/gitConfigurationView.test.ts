@@ -203,6 +203,48 @@ it('shows the effective identity with its source, then the config files with the
   ]);
 });
 
+it('warns on the affected identity rows and names what Git uses for each role', async () => {
+  const configured = snapshot();
+  configured.identity[0]!.overrides = [{ role: 'author', kind: 'config', source: 'author.name' }];
+  configured.identity[1]!.overrides = [
+    { role: 'author', kind: 'config', source: 'author.email' },
+    { role: 'committer', kind: 'environment', source: 'GIT_COMMITTER_EMAIL' },
+  ];
+  const { view } = setup(configured);
+  await view.refresh();
+
+  expect(rows(view).slice(0, 2)).toEqual([
+    ['user.name', 'Base · Identity override · global, ~/.gitconfig', false],
+    ['user.email', 'not set · Identity override', false],
+  ]);
+  const name = view.getTreeItem(view.getChildren()[0]!);
+  expect(name.iconPath).toMatchObject({ id: 'warning' });
+  expect(name.tooltip).toContain('Author uses author.name');
+  expect(name.tooltip).not.toContain('Environment variables come from VS Code');
+  expect(name.tooltip).toContain(globalFile);
+  const email = view.getTreeItem(view.getChildren()[1]!);
+  expect(email.tooltip).toContain('Author uses author.email');
+  expect(email.tooltip).toContain('Committer uses GIT_COMMITTER_EMAIL');
+  expect(email.tooltip).toContain('Environment variables come from VS Code');
+});
+
+it.each([
+  { emailEmpty: undefined, roles: 'committer', authorDetail: 'Author uses author.email' },
+  { emailEmpty: true, roles: 'author and committer', authorDetail: 'Author uses author.email, which Git formats as an empty email' },
+] as const)('explains the role-specific settings that leave no email for $roles', async ({ emailEmpty, roles, authorDetail }) => {
+  const configured = snapshot();
+  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email', emailEmpty }];
+  configured.identity[1]!.emailFallbackSuppression = { roles: ['committer'], keys: ['author.email'] };
+  const { view } = setup(configured);
+  await view.refresh();
+
+  const email = view.getTreeItem(view.getChildren()[1]!);
+  expect(email.iconPath).toMatchObject({ id: 'warning' });
+  expect(email.description).toBe(`not set · No email for ${roles}`);
+  expect(email.tooltip).toContain(authorDetail);
+  expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
+});
+
 it('takes the repository of the active editor\'s file, else of the first workspace folder', async () => {
   mock.activeFile = at('code', 'work', 'src', 'index.ts');
   mock.workspaceFolders = [at('code', 'other'), at('code', 'third')];

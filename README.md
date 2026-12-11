@@ -35,7 +35,7 @@ If you keep separate setups for work, clients, open source, or teaching, each on
 
 ### Git Configuration
 
-- The `user.name` and `user.email` in effect for the current repository, and the file each one comes from.
+- The configured `user.name` and `user.email` for the current repository, the file each one comes from, and warnings when Git uses a different source for the author or committer.
 - The system, global, local, and worktree config files, with every `include` and `includeIf` file and whether it applies here.
 - **Show Effective Git Configuration** lists every value in the order Git reads it.
 - This view is read-only, and it is the first stage of Git personas. Saving and applying named Git identities is planned; see the [roadmap](docs/roadmap.md).

@@ -6,13 +6,12 @@ This is what's planned for Personas. Each area links to its tracking issue, wher
 
 A Git persona is a saved, named Git identity that you can apply to the right repositories.
 
-- **Shipped in 1.5.0 (stage 1):** the read-only Git Configuration view. It shows the identity in effect, the config and include files it comes from, and the full effective configuration.
+- **Stage 1.** The read-only Git Configuration view shipped in 1.5.0 with the configured identity, its config and include files, and the full effective configuration. The follow-up after 1.7.0 adds warnings when an environment variable or role-specific config key supplies the author or committer identity ([#196](https://github.com/SamErde/Personas/issues/196)).
 - **Next (stage 2):**
   - a persona catalog that syncs with Settings Sync;
   - creating a persona from the identity in effect;
   - binding a persona to a repository, kept on this machine only;
   - applying a persona to a repository, with a preview, a check afterwards, and a rollback if anything fails;
-  - warnings when environment variables override the configured identity;
   - choosing the repository in multi-repository workspaces.
 - **Later:**
   - linking Git personas to VS Code profiles;

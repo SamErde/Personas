@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { CliResult, CliRunner } from '../core/cliRunner';
+import type { CliRunner } from '../core/cliRunner';
 import { fsPathKey, type Platform } from '../core/paths';
 
 /** One value as Git lists it: `git config --list --show-origin --show-scope`. */
@@ -37,7 +37,30 @@ export type GitConfigInclude = {
 
 export type GitConfigFile = { scope: string; path: string; includes: GitConfigInclude[] };
 
-export type GitIdentityValue = { key: 'user.name' | 'user.email'; value?: string; scope?: string; file?: string };
+const identityRoles = ['author', 'committer'] as const;
+type GitIdentityRole = typeof identityRoles[number];
+interface GitIdentityOverride {
+  role: GitIdentityRole;
+  kind: 'environment' | 'config';
+  source: string;
+  emailEmpty?: true;
+}
+
+type GitIdentitySource = GitIdentityOverride | { role: GitIdentityRole; kind: 'emptyEmail' };
+
+interface GitEmailFallbackSuppression {
+  roles: GitIdentityRole[];
+  keys: string[];
+}
+
+export interface GitIdentityValue {
+  key: 'user.name' | 'user.email';
+  value?: string;
+  scope?: string;
+  file?: string;
+  overrides?: GitIdentityOverride[];
+  emailFallbackSuppression?: GitEmailFallbackSuppression;
+}
 
 export type GitRepository = { name: string; root: string; gitDir: string };
 
@@ -78,19 +101,36 @@ const statusReadsAtOnce = 8;
 /** Environment variables that tell Git which repository to use, whatever folder it runs in. */
 const repositoryOverrides = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_NAMESPACE'];
 
+const environmentName = (name: string, platform: string = process.platform) => platform === 'win32' ? name.toUpperCase() : name;
+
+function withoutEnvironmentKeys(env: NodeJS.ProcessEnv, names: readonly string[], platform: string = process.platform): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(environmentName(name, platform))));
+}
+
 /**
  * A copy of `env` without the variables that name a repository. Windows variable names ignore
  * case, and a copy is a plain object that no longer does, so there they are matched in any case.
  */
 export function withoutRepositoryOverrides(env: NodeJS.ProcessEnv, platform: string = process.platform): NodeJS.ProcessEnv {
-  const named = (name: string) => repositoryOverrides.includes(platform === 'win32' ? name.toUpperCase() : name);
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !named(name)));
+  return withoutEnvironmentKeys(env, repositoryOverrides, platform);
+}
+
+/** Matches Node's child process environment, where the first sorted key wins on Windows. */
+function environmentValues(env: NodeJS.ProcessEnv): ReadonlyMap<string, string | undefined> {
+  const values = new Map(Object.entries(env));
+  if (process.platform !== 'win32') return values;
+  const normalized = new Map<string, string | undefined>();
+  for (const name of [...values.keys()].sort()) {
+    const key = name.toUpperCase();
+    if (!normalized.has(key)) normalized.set(key, values.get(name));
+  }
+  return normalized;
 }
 
 class GitMissingError extends Error {}
 
-/** Runs Git in `cwd`. With `discover` off, Git does not look for a repository around `cwd`. */
-type GitRun = (args: string[], cwd: string, discover?: boolean) => Promise<CliResult>;
+type GitSession = Awaited<ReturnType<GitConfigService['session']>>;
+type GitRun = GitSession['run'];
 
 /** Splits `git config --list --show-origin --show-scope -z` output: scope, origin, then key and value. */
 function parseEntries(stdout: string, cwd: string): GitConfigEntry[] {
@@ -207,17 +247,22 @@ export class GitConfigService {
     this.home = gitHome(options.env);
   }
 
-  /** Resolves the Git executable once, for all the commands of one read. */
-  private async session(): Promise<GitRun> {
+  /** Resolves Git once per read. With discovery off, commands do not look for a repository around their working directory. */
+  private async session() {
     const executable = await this.options.gitPath();
     if (executable === undefined) throw new GitMissingError();
-    // An inherited repository location would answer for whatever folder Git is run in.
-    const base = withoutRepositoryOverrides(this.options.env ?? process.env);
+    // Ignore inherited repository locations and GIT_CONFIG, which redirects only git config.
+    const base = withoutEnvironmentKeys(this.options.env ?? process.env, [...repositoryOverrides, 'GIT_CONFIG']);
     // Pointed at a repository that does not exist, Git reads system and global configuration
     // without finding one around `cwd`. A home folder that is itself a repository would
     // otherwise decide which `includeIf` rules apply.
     const outside = { ...base, GIT_DIR: path.join(this.home, '.personas-no-repository') };
-    return (args, cwd, discover = true) => this.options.run(executable, args, { cwd, env: discover ? base : outside });
+    const run = (args: string[], cwd: string, discover = true, probeEmail?: string) => {
+      const env = discover ? base : outside;
+      const commandEnv = probeEmail === undefined ? env : { ...withoutEnvironmentKeys(env, ['EMAIL']), EMAIL: probeEmail };
+      return this.options.run(executable, args, { cwd, env: commandEnv });
+    };
+    return { run, env: base };
   }
 
   /**
@@ -248,7 +293,8 @@ export class GitConfigService {
 
   /** The repository of the first of `folders` that is inside one. Throws when Git cannot run or cannot read it. */
   async resolveRepository(folders: readonly string[]): Promise<GitRepository | undefined> {
-    return this.firstRepository(await this.session(), folders);
+    const { run } = await this.session();
+    return this.firstRepository(run, folders);
   }
 
   /**
@@ -257,8 +303,8 @@ export class GitConfigService {
    */
   async inspect(folders: readonly string[] = []): Promise<GitConfigResult> {
     try {
-      const git = await this.session();
-      return await this.read(git, await this.firstRepository(git, folders));
+      const session = await this.session();
+      return await this.read(session, await this.firstRepository(session.run, folders));
     } catch (error) {
       if (error instanceof GitMissingError || (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
         return { kind: 'gitMissing' };
@@ -267,7 +313,7 @@ export class GitConfigService {
     }
   }
 
-  private async read(git: GitRun, repository: GitRepository | undefined): Promise<GitConfigResult> {
+  private async read({ run: git, env }: GitSession, repository: GitRepository | undefined): Promise<GitConfigResult> {
     // Run from the repository root: Git reports the local file relative to where it runs.
     const cwd = repository?.root ?? this.home;
     const listed = await git(['config', '--list', '--show-origin', '--show-scope', '-z'], cwd, repository !== undefined);
@@ -279,13 +325,79 @@ export class GitConfigService {
     const named = await this.expandNamedUsers(git, entries, cwd);
     const tree = buildFileTree(entries, (written, includingFile) => named.get(written) ?? this.resolveInclude(written, includingFile));
     await this.setStatuses(git, tree.occurrences, repository !== undefined, cwd);
+    const identity = [identityValue(entries, 'user.name'), identityValue(entries, 'user.email')];
+    if (repository) {
+      const values = environmentValues(env);
+      await Promise.all(identity.map((value) => this.setIdentityOverrides(git, cwd, entries, value, values)));
+    }
     return {
       kind: 'ok',
       ...(repository ? { repository } : {}),
-      identity: [identityValue(entries, 'user.name'), identityValue(entries, 'user.email')],
+      identity,
       files: tree.files,
       entries,
     };
+  }
+
+  private async setIdentityOverrides(
+    git: GitRun,
+    cwd: string,
+    entries: readonly GitConfigEntry[],
+    value: GitIdentityValue,
+    env: ReadonlyMap<string, string | undefined>,
+  ): Promise<void> {
+    const field = value.key === 'user.name' ? 'name' : 'email';
+    const roleConfig = identityRoles.map((role) => {
+      const key = `${role}.${field}`;
+      return { role, key, configured: lastConfigEntry(entries, key)?.value };
+    });
+    const canFallBack = field === 'email' && value.value === undefined;
+    const hasEmail = canFallBack && Boolean(env.get('EMAIL'));
+    // A role-specific email setting can suppress autodetection for either role, even when the value is empty.
+    const emailKeys = canFallBack ? roleConfig.filter(({ configured }) => configured !== undefined).map(({ key }) => key) : [];
+    const results = await Promise.all(roleConfig.map(async ({ role, key, configured }): Promise<GitIdentitySource | undefined> => {
+      const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
+      if (env.get(variable) !== undefined) {
+        return this.checkOverrideEmail(git, cwd, field, { role, kind: 'environment', source: variable });
+      }
+      if (configured) {
+        return this.checkOverrideEmail(git, cwd, field, { role, kind: 'config', source: key });
+      }
+      if (!hasEmail && !emailKeys.length) return undefined;
+      return this.probeEmailFallback(git, cwd, role, hasEmail);
+    }));
+    const sources = results.filter((result) => result !== undefined);
+    const overrides = sources.filter((source) => source.kind !== 'emptyEmail');
+    if (overrides.length) value.overrides = overrides;
+    const rolesWithoutEmail = sources.filter((source) => source.kind === 'emptyEmail').map(({ role }) => role);
+    if (emailKeys.length && rolesWithoutEmail.length) {
+      value.emailFallbackSuppression = { roles: rolesWithoutEmail, keys: emailKeys };
+    }
+  }
+
+  /** Git can format a nonempty setting as an empty email address. */
+  private async checkOverrideEmail(
+    git: GitRun, cwd: string, field: 'name' | 'email', override: GitIdentityOverride,
+  ): Promise<GitIdentityOverride> {
+    if (field !== 'email') return override;
+    const identity = await this.readGitIdentity(git, cwd, override.role);
+    return identity?.includes(' <> ') ? { ...override, emailEmpty: true } : override;
+  }
+
+  /** Uses a marker to distinguish the EMAIL fallback without comparing or displaying the user's address. */
+  private async probeEmailFallback(git: GitRun, cwd: string, role: GitIdentityRole, hasEmail: boolean): Promise<GitIdentitySource | undefined> {
+    const marker = 'personas-email-fallback@example.invalid';
+    const identity = await this.readGitIdentity(git, cwd, role, marker);
+    if (hasEmail && identity?.includes(` <${marker}> `)) {
+      return this.checkOverrideEmail(git, cwd, 'email', { role, kind: 'environment', source: 'EMAIL' });
+    }
+    if (identity?.includes(' <> ')) return { role, kind: 'emptyEmail' };
+    return undefined;
+  }
+
+  private async readGitIdentity(git: GitRun, cwd: string, role: GitIdentityRole, probeEmail?: string): Promise<string | undefined> {
+    const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, probeEmail).catch(() => undefined);
+    return result?.code === 0 ? result.stdout : undefined;
   }
 
   /**
@@ -334,9 +446,13 @@ export class GitConfigService {
   }
 }
 
-function identityValue(entries: readonly GitConfigEntry[], key: GitIdentityValue['key']): GitIdentityValue {
+function lastConfigEntry(entries: readonly GitConfigEntry[], key: string): GitConfigEntry | undefined {
   // The last value Git reads is the one in effect.
-  const entry = entries.filter((candidate) => candidate.key === key).at(-1);
+  return entries.filter((candidate) => candidate.key === key).at(-1);
+}
+
+function identityValue(entries: readonly GitConfigEntry[], key: GitIdentityValue['key']): GitIdentityValue {
+  const entry = lastConfigEntry(entries, key);
   if (!entry) return { key };
   return {
     key,

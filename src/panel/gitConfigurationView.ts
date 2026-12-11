@@ -38,9 +38,9 @@ const openableFile = 'personas.gitConfigFile';
 type Service = Pick<GitConfigService, 'inspect' | 'resolveRepository'>;
 
 /**
- * Git Configuration, one of Home's views: the Git identity in effect for the current repository
- * and the config files it comes from. Read-only. Personas opens these files in the editor and
- * never writes them.
+ * Git Configuration, one of Home's views: the configured identity, any overrides, and the
+ * config files for the current repository. Read-only. Personas opens these files in the editor
+ * and never writes them.
  */
 export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, vscode.Disposable {
   static readonly viewId = 'personas.gitConfiguration';
@@ -157,13 +157,20 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   private identityItem(value: GitIdentityValue): vscode.TreeItem {
     const item = new vscode.TreeItem(value.key);
     item.iconPath = new vscode.ThemeIcon(value.key === 'user.name' ? 'account' : 'mail');
-    if (value.value === undefined) {
-      item.description = 'not set';
-      return item;
+    const configured = value.value ?? 'not set';
+    let provenance: string | undefined;
+    if (value.value !== undefined) {
+      const source = [value.scope, value.file === undefined ? undefined : this.short(value.file)].filter((part) => part !== undefined);
+      provenance = source.join(', ');
+      item.tooltip = value.file ?? value.scope;
     }
-    const source = [value.scope, value.file === undefined ? undefined : this.short(value.file)].filter((part) => part !== undefined);
-    item.description = `${value.value} · ${source.join(', ')}`;
-    item.tooltip = value.file ?? value.scope;
+    const warning = identityWarning(value);
+    item.description = [configured, warning?.summary, provenance].filter((part) => part !== undefined).join(' · ');
+    if (warning) {
+      item.iconPath = new vscode.ThemeIcon('warning');
+      const details = [...warning.details, `Configured ${value.key} · ${configured}`, value.scope, value.file];
+      item.tooltip = details.filter((part) => part !== undefined).join('\n');
+    }
     return item;
   }
 
@@ -274,6 +281,31 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
     this.stopWatching();
     for (const item of this.subscriptions) item.dispose();
   }
+}
+
+function identityWarning({
+  overrides = [], emailFallbackSuppression: suppressed,
+}: GitIdentityValue): { summary: string; details: string[] } | undefined {
+  if (!overrides.length && !suppressed) return undefined;
+
+  const emptyRoles = overrides.filter(({ emailEmpty }) => emailEmpty).map(({ role }) => role);
+  const details = overrides.map(({ role, source, emailEmpty }) => {
+    const label = role === 'author' ? 'Author' : 'Committer';
+    const detail = `${label} uses ${source}`;
+    return emailEmpty ? `${detail}, which Git formats as an empty email` : detail;
+  });
+  if (suppressed) {
+    const roles = suppressed.roles.join(' and ');
+    const label = roles.charAt(0).toUpperCase() + roles.slice(1);
+    emptyRoles.push(...suppressed.roles);
+    details.push(`${label} email fallback suppressed by ${suppressed.keys.join(', ')}`);
+  }
+  if (overrides.some((override) => override.kind === 'environment')) {
+    details.push('Environment variables come from VS Code. A terminal can pass different values to Git.');
+  }
+  const roles = [...new Set(emptyRoles)].sort().join(' and ');
+  const summary = roles ? `No email for ${roles}` : 'Identity override';
+  return { summary, details };
 }
 
 const fileKey = (file: string) => fsPathKey(file, process.platform as Platform);
