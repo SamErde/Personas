@@ -214,14 +214,29 @@ it('warns on the affected identity rows and names what Git uses for each role', 
   await view.refresh();
 
   expect(rows(view).slice(0, 2)).toEqual([
-    ['user.name', 'Author uses author.name · Base · global, ~/.gitconfig', false],
-    ['user.email', 'Author uses author.email · Committer uses GIT_COMMITTER_EMAIL · not set', false],
+    ['user.name', 'Base · global, ~/.gitconfig · Author uses author.name', false],
+    ['user.email', 'not set · Author uses author.email · Committer uses GIT_COMMITTER_EMAIL', false],
   ]);
   const name = view.getTreeItem(view.getChildren()[0]!);
   expect(name.iconPath).toMatchObject({ id: 'warning' });
   expect(name.tooltip).not.toContain('Environment variables come from VS Code');
   expect(name.tooltip).toContain(globalFile);
-  expect(view.getTreeItem(view.getChildren()[1]!).tooltip).toContain('Environment variables come from VS Code');
+  const email = view.getTreeItem(view.getChildren()[1]!);
+  expect(email.tooltip).toContain('Author uses author.email');
+  expect(email.tooltip).toContain('Committer uses GIT_COMMITTER_EMAIL');
+  expect(email.tooltip).toContain('Environment variables come from VS Code');
+});
+
+it('explains when an empty role-specific email setting suppresses Git email fallback', async () => {
+  const configured = snapshot();
+  configured.identity[1]!.emailFallbackSuppressedBy = ['author.email'];
+  const { view } = setup(configured);
+  await view.refresh();
+
+  const email = view.getTreeItem(view.getChildren()[1]!);
+  expect(email.iconPath).toMatchObject({ id: 'warning' });
+  expect(email.description).toBe('not set · Git email fallback suppressed by empty author.email');
+  expect(email.tooltip).toContain('Git email fallback suppressed by empty author.email');
 });
 
 it('takes the repository of the active editor\'s file, else of the first workspace folder', async () => {

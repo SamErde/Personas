@@ -50,6 +50,8 @@ export interface GitIdentityValue {
   scope?: string;
   file?: string;
   overrides?: GitIdentityOverride[];
+  /** Empty role-specific config keys that leave Git without an email fallback. */
+  emailFallbackSuppressedBy?: string[];
 }
 
 export type GitRepository = { name: string; root: string; gitDir: string };
@@ -119,7 +121,8 @@ function environmentValues(env: NodeJS.ProcessEnv): ReadonlyMap<string, string |
 
 class GitMissingError extends Error {}
 
-type GitRun = Awaited<ReturnType<GitConfigService['session']>>;
+type GitSession = Awaited<ReturnType<GitConfigService['session']>>;
+type GitRun = GitSession['run'];
 
 /** Splits `git config --list --show-origin --show-scope -z` output: scope, origin, then key and value. */
 function parseEntries(stdout: string, cwd: string): GitConfigEntry[] {
@@ -246,11 +249,12 @@ export class GitConfigService {
     // without finding one around `cwd`. A home folder that is itself a repository would
     // otherwise decide which `includeIf` rules apply.
     const outside = { ...base, GIT_DIR: path.join(this.home, '.personas-no-repository') };
-    return (args: string[], cwd: string, discover = true, probeEmail?: string) => {
+    const run = (args: string[], cwd: string, discover = true, probeEmail?: string) => {
       const env = discover ? base : outside;
       const commandEnv = probeEmail === undefined ? env : { ...withoutEnvironmentKeys(env, ['EMAIL']), EMAIL: probeEmail };
       return this.options.run(executable, args, { cwd, env: commandEnv });
     };
+    return { run, env: base };
   }
 
   /**
@@ -281,7 +285,8 @@ export class GitConfigService {
 
   /** The repository of the first of `folders` that is inside one. Throws when Git cannot run or cannot read it. */
   async resolveRepository(folders: readonly string[]): Promise<GitRepository | undefined> {
-    return this.firstRepository(await this.session(), folders);
+    const { run } = await this.session();
+    return this.firstRepository(run, folders);
   }
 
   /**
@@ -290,8 +295,8 @@ export class GitConfigService {
    */
   async inspect(folders: readonly string[] = []): Promise<GitConfigResult> {
     try {
-      const git = await this.session();
-      return await this.read(git, await this.firstRepository(git, folders));
+      const session = await this.session();
+      return await this.read(session, await this.firstRepository(session.run, folders));
     } catch (error) {
       if (error instanceof GitMissingError || (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
         return { kind: 'gitMissing' };
@@ -300,7 +305,7 @@ export class GitConfigService {
     }
   }
 
-  private async read(git: GitRun, repository: GitRepository | undefined): Promise<GitConfigResult> {
+  private async read({ run: git, env }: GitSession, repository: GitRepository | undefined): Promise<GitConfigResult> {
     // Run from the repository root: Git reports the local file relative to where it runs.
     const cwd = repository?.root ?? this.home;
     const listed = await git(['config', '--list', '--show-origin', '--show-scope', '-z'], cwd, repository !== undefined);
@@ -314,8 +319,8 @@ export class GitConfigService {
     await this.setStatuses(git, tree.occurrences, repository !== undefined, cwd);
     const identity = [identityValue(entries, 'user.name'), identityValue(entries, 'user.email')];
     if (repository) {
-      const env = environmentValues(this.options.env ?? process.env);
-      await Promise.all(identity.map((value) => this.setIdentityOverrides(git, cwd, entries, value, env)));
+      const values = environmentValues(env);
+      await Promise.all(identity.map((value) => this.setIdentityOverrides(git, cwd, entries, value, values)));
     }
     return {
       kind: 'ok',
@@ -334,23 +339,33 @@ export class GitConfigService {
     env: ReadonlyMap<string, string | undefined>,
   ): Promise<void> {
     const field = value.key === 'user.name' ? 'name' : 'email';
-    const sources = await Promise.all(identityRoles.map(async (role): Promise<GitIdentityOverride | undefined> => {
+    const roleConfig = identityRoles.map((role) => {
+      const key = `${role}.${field}`;
+      return { role, key, configured: lastConfigEntry(entries, key)?.value };
+    });
+    const canFallBack = field === 'email' && value.value === undefined;
+    const hasEmail = canFallBack && Boolean(env.get('EMAIL'));
+    // An empty role-specific email can suppress autodetection for either role.
+    const emptyEmailKeys = canFallBack ? roleConfig.filter(({ configured }) => configured === '').map(({ key }) => key) : [];
+    const sources = await Promise.all(roleConfig.map(async ({ role, key, configured }): Promise<GitIdentityOverride | 'emptyEmail' | undefined> => {
       const variable = `GIT_${role.toUpperCase()}_${field.toUpperCase()}`;
       if (env.get(variable) !== undefined) return { role, kind: 'environment', source: variable };
-      const key = `${role}.${field}`;
-      if (lastConfigEntry(entries, key)?.value) return { role, kind: 'config', source: key };
-      if (field !== 'email' || value.value !== undefined || !env.get('EMAIL')) return undefined;
+      if (configured) return { role, kind: 'config', source: key };
+      if (!hasEmail && !emptyEmailKeys.length) return undefined;
 
       // Ask Git whether it uses EMAIL, including when auto-detection is disabled. A marker
       // identifies the source without comparing or displaying the user's email address.
       const marker = 'personas-email-fallback@example.invalid';
       const result = await git(['var', `GIT_${role.toUpperCase()}_IDENT`], cwd, true, marker)
         .catch(() => undefined);
-      if (result?.code === 0 && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
+      if (result?.code !== 0) return undefined;
+      if (hasEmail && result.stdout.includes(` <${marker}> `)) return { role, kind: 'environment', source: 'EMAIL' };
+      if (emptyEmailKeys.length && result.stdout.includes(' <> ')) return 'emptyEmail';
       return undefined;
     }));
-    const overrides = sources.filter((source) => source !== undefined);
+    const overrides = sources.filter((source) => source !== undefined && source !== 'emptyEmail');
     if (overrides.length) value.overrides = overrides;
+    if (sources.includes('emptyEmail')) value.emailFallbackSuppressedBy = emptyEmailKeys;
   }
 
   /**

@@ -173,7 +173,7 @@ not search PATH or custom installation folders.
 The Git Configuration view answers one question: which Git configuration is in effect here, and where does it come from? It is the first stage of Git personas; saving and applying named identities is [planned](roadmap.md).
 
 - **Current repository.** This is the repository that contains the file in the active editor, or else the first workspace folder. Its name appears in the view's title.
-- **Identity.** The view shows the configured `user.name` and `user.email` and the file each comes from. A warning on either row names the environment variable or role-specific Git config key Git uses for the author or committer. Environment warnings reflect what VS Code passes to Git. A terminal can pass different values.
+- **Identity.** The view shows the configured `user.name` and `user.email` and the file each comes from. Hover over a warning to see which environment variable or role-specific Git config key applies. The email row also warns when an empty role-specific setting suppresses Git's email fallback. Environment warnings reflect what VS Code passes to Git. A terminal can pass different values.
 - **Config files.** It then lists the system, global, local, and worktree config files that hold values. Every `include` and `includeIf` file is nested under the file that names it, with the condition as written and one of these statuses:
   - **Applied:** Git takes values from the file for the current repository.
   - **Not applied here:** the file has values, but none are in effect.
@@ -183,7 +183,7 @@ The Git Configuration view answers one question: which Git configuration is in e
   Personas reads these statuses from Git's own output and doesn't evaluate conditions itself. Each rule is judged on its own, so a file that two rules name can be Applied under one and Not applied here under the other.
 - **No repository.** With no repository open, the view shows system and global configuration only, and gives no status for `includeIf` rules.
 - **Opening files.** Each file that exists has a button that opens it in the editor, where you edit and save it yourself. Personas never writes, creates, or deletes a Git config file.
-- **Show Effective Git Configuration** (in the title bar) opens a read-only document of every value in the order Git reads it, grouped by key, with its scope and source file. It has the same content as `git config --list`, so treat it with the same care if your config holds credentials.
+- **Show Effective Git Configuration** (in the title bar) opens a read-only document of the configuration Git uses for ordinary commands in the current repository. It groups values by key in the order Git reads them and shows each value's scope and source file. `GIT_CONFIG` can redirect a terminal's `git config --list` to a single file. Personas reads the repository configuration regardless of that variable. Treat the document with care if your config holds credentials.
 - **Which Git.** The view uses the first Git that VS Code's `git.path` setting names and that exists, or else the one on your `PATH`. It never runs a Git found in the folder being inspected.
 - It works in local desktop windows only.
 
