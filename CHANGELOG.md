@@ -2,6 +2,13 @@
 
 All notable changes to the Personas extension are documented in this file.
 
+## [1.8.0](https://github.com/SamErde/Personas/compare/v1.7.0...v1.8.0) (2026-12-11)
+
+
+### Features
+
+* warn when Git identity is overridden ([#212](https://github.com/SamErde/Personas/issues/212)) ([a39d904](https://github.com/SamErde/Personas/commit/a39d9042f8945eea7841809d063a22bad588b6ea))
+
 ## [1.7.0](https://github.com/SamErde/Personas/compare/v1.6.0...v1.7.0) (2026-12-08)
 
 
