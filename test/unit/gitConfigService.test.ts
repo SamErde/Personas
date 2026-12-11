@@ -135,52 +135,33 @@ it('keeps the configured user identity when the last role-specific values are em
   expect(identity[1]).not.toHaveProperty('emailFallbackSuppression');
 });
 
-it.each(['author', 'committer'])('reports when an empty %s email setting suppresses the fallback', async (role) => {
-  const { repo, service, env } = await sandbox(() => `[user]\n\tname = Base\n[${role}]\n\temail =\n`, {
-    EMAIL: 'fallback@example.com',
-  });
+const roleEmailSettings = [
+  { variant: 'empty', setting: '', formatted: '' },
+  { variant: 'nonempty', setting: 'configured@example.com', formatted: 'configured@example.com' },
+  { variant: 'whitespace-only', setting: '" "', formatted: '' },
+];
 
-  expect(gitIdent(repo, env, 'AUTHOR')).toBe('Base <>');
-  expect(gitIdent(repo, env, 'COMMITTER')).toBe('Base <>');
-  expect((await inspect(service, repo)).identity[1]).toEqual({
-    key: 'user.email',
-    emailFallbackSuppression: { roles: ['author', 'committer'], keys: [`${role}.email`] },
-  });
-});
-
-it.each([
+it.each(([
   ['author', 'committer'],
   ['committer', 'author'],
-] as const)('reports when %s email config suppresses the %s fallback', async (configuredRole, affectedRole) => {
-  const { repo, service, env } = await sandbox(() =>
-    `[user]\n\tname = Base\n[${configuredRole}]\n\temail = configured@example.com\n`, {
+] as const).flatMap(([configuredRole, otherRole]) =>
+  roleEmailSettings.map((example) => ({ configuredRole, otherRole, ...example })),
+))('reports Git email and fallback behavior for a $variant $configuredRole email setting', async ({
+  configuredRole, otherRole, setting, formatted,
+}) => {
+  const { repo, service, env } = await sandbox(() => `[user]\n\tname = Base\n[${configuredRole}]\n\temail = ${setting}\n`, {
     EMAIL: 'fallback@example.com',
   });
 
-  expect(gitIdent(repo, env, 'AUTHOR')).toBe(configuredRole === 'author' ? 'Base <configured@example.com>' : 'Base <>');
-  expect(gitIdent(repo, env, 'COMMITTER')).toBe(configuredRole === 'committer' ? 'Base <configured@example.com>' : 'Base <>');
+  for (const role of ['AUTHOR', 'COMMITTER'] as const) {
+    expect(gitIdent(repo, env, role)).toBe(`Base <${role.toLowerCase() === configuredRole ? formatted : ''}>`);
+  }
+  const source = `${configuredRole}.email`;
+  const override = { role: configuredRole, kind: 'config', source, emailEmpty: formatted === '' ? true : undefined };
   expect((await inspect(service, repo)).identity[1]).toEqual({
     key: 'user.email',
-    overrides: [{ role: configuredRole, kind: 'config', source: `${configuredRole}.email` }],
-    emailFallbackSuppression: { roles: [affectedRole], keys: [`${configuredRole}.email`] },
-  });
-});
-
-it.each([
-  ['author', 'committer'],
-  ['committer', 'author'],
-] as const)('reports the formatted empty email from whitespace-only %s config', async (configuredRole, otherRole) => {
-  const { repo, service, env } = await sandbox(() =>
-    `[user]\n\tname = Base\n[${configuredRole}]\n\temail = " "\n`, {
-    EMAIL: 'fallback@example.com',
-  });
-
-  expect(gitIdent(repo, env, 'AUTHOR')).toBe('Base <>');
-  expect(gitIdent(repo, env, 'COMMITTER')).toBe('Base <>');
-  expect((await inspect(service, repo)).identity[1]).toEqual({
-    key: 'user.email',
-    overrides: [{ role: configuredRole, kind: 'config', source: `${configuredRole}.email`, emailEmpty: true }],
-    emailFallbackSuppression: { roles: [otherRole], keys: [`${configuredRole}.email`] },
+    overrides: setting ? [override] : undefined,
+    emailFallbackSuppression: { roles: setting ? [otherRole] : ['author', 'committer'], keys: [source] },
   });
 });
 

@@ -228,30 +228,20 @@ it('warns on the affected identity rows and names what Git uses for each role', 
   expect(email.tooltip).toContain('Environment variables come from VS Code');
 });
 
-it('names the role whose email fallback is suppressed and explains the cause', async () => {
+it.each([
+  { emailEmpty: undefined, roles: 'committer', authorDetail: 'Author uses author.email' },
+  { emailEmpty: true, roles: 'author and committer', authorDetail: 'Author uses author.email, which Git formats as an empty email' },
+] as const)('explains the role-specific settings that leave no email for $roles', async ({ emailEmpty, roles, authorDetail }) => {
   const configured = snapshot();
-  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email' }];
+  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email', emailEmpty }];
   configured.identity[1]!.emailFallbackSuppression = { roles: ['committer'], keys: ['author.email'] };
   const { view } = setup(configured);
   await view.refresh();
 
   const email = view.getTreeItem(view.getChildren()[1]!);
   expect(email.iconPath).toMatchObject({ id: 'warning' });
-  expect(email.description).toBe('not set · No email for committer');
-  expect(email.tooltip).toContain('Author uses author.email');
-  expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
-});
-
-it('names both roles when an override leaves one email empty and suppresses the other fallback', async () => {
-  const configured = snapshot();
-  configured.identity[1]!.overrides = [{ role: 'author', kind: 'config', source: 'author.email', emailEmpty: true }];
-  configured.identity[1]!.emailFallbackSuppression = { roles: ['committer'], keys: ['author.email'] };
-  const { view } = setup(configured);
-  await view.refresh();
-
-  const email = view.getTreeItem(view.getChildren()[1]!);
-  expect(email.description).toBe('not set · No email for author and committer');
-  expect(email.tooltip).toContain('Author uses author.email, which Git formats as an empty email');
+  expect(email.description).toBe(`not set · No email for ${roles}`);
+  expect(email.tooltip).toContain(authorDetail);
   expect(email.tooltip).toContain('Committer email fallback suppressed by author.email');
 });
 
