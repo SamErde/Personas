@@ -18,7 +18,7 @@ Extension Manager"; earliest working name "Visex". See `docs/history.md`.)
 - **release-please owns versioning.** Never hand-edit `version` in `package.json` /
   `package-lock.json` / `.release-please-manifest.json`, and never run `vsce publish`
   manually. (The one maintainer-only exception, recovering a failed Marketplace job, is in
-  `docs/local-build-test-and-release.md`; an agent never runs it.) Merging a release PR
+  `docs/local-build-test-and-release.md`. Leave that recovery step to a maintainer.) Merging a release PR
   tags the version and publishes. To force a version, use a `Release-As: x.y.z` commit
   footer.
 - Marketplace publish runs as its **own** workflow job, so a publish failure is visible
@@ -35,8 +35,8 @@ Extension Manager"; earliest working name "Visex". See `docs/history.md`.)
 ## Architecture
 
 - Reads VS Code's own profile registry + per-profile extension lists from disk; performs
-  installs/uninstalls through the supported `code` CLI. Never writes VS Code state files
-  directly. ADR-0001 lists the exceptions: deleting orphaned extension folders, creating
+  installs/uninstalls through the supported `code` CLI. Treat VS Code state files as
+  read-only. ADR-0001 lists the exceptions: deleting orphaned extension folders, creating
   and trashing PowerShell profile scripts, and the guarded experimental apply-to-all-profiles
   command in ADR-0007. Git configuration is only read (`git config
   --list`). `extensionKind: ["ui"]` — local desktop only, no remote workspaces.
@@ -79,4 +79,4 @@ Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `
 
 ### Domain docs
 
-Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: root [GLOSSARY.md](./GLOSSARY.md) + `docs/adr/`. See `docs/agents/domain.md`.
