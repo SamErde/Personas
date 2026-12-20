@@ -38,8 +38,13 @@ Extension Manager"; earliest working name "Visex". See `docs/history.md`.)
   installs/uninstalls through the supported `code` CLI. Treat VS Code state files as
   read-only. ADR-0001 lists the exceptions: deleting orphaned extension folders, creating
   and trashing PowerShell profile scripts, and the guarded experimental apply-to-all-profiles
-  command in ADR-0007. Git configuration is only read (`git config
-  --list`). `extensionKind: ["ui"]` — local desktop only, no remote workspaces.
+  command in ADR-0007. Git configuration is only read (`git config --list`).
+- `extensionKind: ["workspace", "ui"]` prefers the workspace extension host with a UI
+  fallback. In a WSL 2 window, install Personas in the connected distribution to list that
+  user's PowerShell profiles. Enable runtime discovery in Remote settings to open verified
+  existing profiles and copy their Linux paths. See the
+  [PowerShell Profiles guide](docs/user-guide.md#powershell-profiles) for details.
+  VS Code Profiles, Extension Matrix, and Git Configuration require a local desktop window.
 - Source map: `src/core/` (inventory, parsers, CLI runner, mutations, cleanup), `src/panel/`
   (view providers and the matrix panel), `src/webview/` (webview scripts and styles),
   `src/powershell/` (discovery and file actions), `src/git/` (config reading).
