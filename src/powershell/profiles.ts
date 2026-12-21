@@ -42,6 +42,8 @@ export function buildProfileLocations(platform: string, editions: EditionInfo[])
     if (info.edition === 'Windows PowerShell' && platform !== 'win32') continue;
     const hosts: ProfileLocation['host'][] = ['All Hosts', 'Console', 'VS Code'];
     if (info.edition === 'Windows PowerShell') hosts.push('ISE');
+    // A stale action on a Windows fallback must not target a different directory after verification.
+    const userId = platform === 'win32' ? info.userDirectory : undefined;
     const groups = [
       { scope: 'Current User' as const, directory: info.userDirectory, installation: undefined, readOnly: false },
       ...info.installations.map(i => ({
@@ -53,7 +55,7 @@ export function buildProfileLocations(platform: string, editions: EditionInfo[])
         : host === 'Console' ? 'Microsoft.PowerShell_profile.ps1'
         : host === 'VS Code' ? 'Microsoft.VSCode_profile.ps1' : 'Microsoft.PowerShellISE_profile.ps1';
       rows.push({
-        id: JSON.stringify([info.edition, group.scope, group.installation ?? '', host]),
+        id: JSON.stringify([info.edition, group.scope, group.installation ?? userId ?? '', host]),
         edition: info.edition, scope: group.scope, host, installation: group.installation,
         path: group.directory ? paths.join(group.directory, filename) : undefined,
         readOnly: group.readOnly, reason: info.reason,
