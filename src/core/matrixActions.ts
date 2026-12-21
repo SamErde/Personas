@@ -194,7 +194,7 @@ function sameInheritors(current: Inheritor[], expected: Inheritor[]): boolean {
   return current.length === expected.length &&
     current.every((p, i) => {
       const confirmed = expected.at(i);
-      return p.id === confirmed?.id && p.name === confirmed?.name;
+      return confirmed !== undefined && p.id === confirmed.id && p.name === confirmed.name;
     });
 }
 
