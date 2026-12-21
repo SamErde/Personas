@@ -363,16 +363,35 @@ describe('change completion', () => {
     },
   );
 
-  it('invalidates a pending uninstall if a watcher receives newer membership after panel disposal', async () => {
+  /** Hold one host read at a known point until the test releases it. */
+  function heldRead<T>(result: T) {
+    let finish!: () => void;
+    const promise = new Promise<T>((resolve) => {
+      finish = () => resolve(result);
+    });
+    return { promise, finish };
+  }
+
+  function pendingUninstall() {
     const before = { ...inv, extensions: inv.extensions.map((e) => ({ ...e, installedIn: ['default', 'aaa', 'bbb'] })) };
     const applied = { ...before, extensions: before.extensions.map((e) => ({ ...e, applyToAllProfiles: true })) };
-    let finishValidation!: () => void;
-    let finishWatcher!: () => void;
-    const validation = new Promise<Inventory>((resolve) => (finishValidation = () => resolve(before)));
-    const watcher = new Promise<void>((resolve) => (finishWatcher = resolve));
-    const getInventory = vi.fn().mockReturnValueOnce(validation).mockResolvedValue(applied);
+    return { before, applied, validation: heldRead(before) };
+  }
+
+  const availability = { enabled: true, commandAvailable: true, eligibleExtensionIds: [] };
+
+  function delayedAvailability() {
+    const blocked = heldRead(availability);
+    const checkAvailability = vi.fn().mockResolvedValueOnce(availability).mockReturnValue(blocked.promise);
+    return { checkAvailability, finishAvailability: blocked.finish };
+  }
+
+  it('invalidates a pending uninstall if a watcher receives newer membership after panel disposal', async () => {
+    const { before, applied, validation } = pendingUninstall();
+    const watcher = heldRead({ inventory: applied, storage: '{}' });
+    const getInventory = vi.fn().mockReturnValueOnce(validation.promise).mockResolvedValue(applied);
     const getInventorySnapshot = vi.fn().mockResolvedValueOnce({ inventory: before, storage: '{}' })
-      .mockImplementationOnce(async () => (await watcher, { inventory: applied, storage: '{}' }));
+      .mockReturnValueOnce(watcher.promise);
     const uninstall = vi.fn();
     const panel = await open({ inventory: { getInventory, getInventorySnapshot }, mutations: { uninstall } });
     panel.receive({ ...install, profileId: 'aaa', install: false, requestId: 'disposed' });
@@ -382,26 +401,18 @@ describe('change completion', () => {
     expect(getInventory).toHaveBeenCalledTimes(1);
     expect(getInventorySnapshot).toHaveBeenCalledTimes(2);
     panel.close();
-    finishWatcher();
+    watcher.finish();
     await refresh;
-    finishValidation();
+    validation.finish();
     await settle();
     expect(uninstall).not.toHaveBeenCalled();
     expect(panel.posted).toEqual([]);
   });
 
   it('uses newer watcher membership even while availability delays publication', async () => {
-    const before = {
-      ...inv, extensions: inv.extensions.map((e) => ({ ...e, installedIn: ['default', 'aaa', 'bbb'] })),
-    };
-    const applied = { ...before, extensions: before.extensions.map((e) => ({ ...e, applyToAllProfiles: true })) };
-    const availability = { enabled: true, commandAvailable: true, eligibleExtensionIds: [] };
-    let finishValidation!: () => void;
-    let finishAvailability!: () => void;
-    const validation = new Promise<Inventory>((resolve) => (finishValidation = () => resolve(before)));
-    const blocked = new Promise<typeof availability>((resolve) => (finishAvailability = () => resolve(availability)));
-    const checkAvailability = vi.fn().mockResolvedValueOnce(availability).mockReturnValue(blocked);
-    const getInventory = vi.fn().mockReturnValueOnce(validation).mockResolvedValue(applied);
+    const { before, applied, validation } = pendingUninstall();
+    const { checkAvailability, finishAvailability } = delayedAvailability();
+    const getInventory = vi.fn().mockReturnValueOnce(validation.promise).mockResolvedValue(applied);
     const run = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
     let current = before;
     const panel = await open({
@@ -417,7 +428,7 @@ describe('change completion', () => {
     await settle();
     expect(checkAvailability).toHaveBeenLastCalledWith(applied);
     expect(panel.posted).toEqual([]);
-    finishValidation();
+    validation.finish();
     await settle();
     try {
       expect(run).not.toHaveBeenCalled();
@@ -432,22 +443,15 @@ describe('change completion', () => {
   });
 
   it('does not launch the CLI if a watcher publishes between validation and dispatch', async () => {
-    const before = {
-      ...inv, extensions: inv.extensions.map((e) => ({ ...e, installedIn: ['default', 'aaa', 'bbb'] })),
-    };
-    const applied = { ...before, extensions: before.extensions.map((e) => ({ ...e, applyToAllProfiles: true })) };
-    const availability = { enabled: true, commandAvailable: true, eligibleExtensionIds: [] };
-    let finishValidation!: () => void;
-    let finishAvailability!: () => void;
-    const validation = new Promise<Inventory>((resolve) => (finishValidation = () => resolve(before)));
-    const publication = new Promise<typeof availability>((resolve) => (finishAvailability = () => resolve(availability)));
+    const { before, applied, validation } = pendingUninstall();
+    const publication = heldRead(availability);
     const run = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
     const mutations = new MutationService({ cliPath: 'fake', extraArgs: [], run });
     const uninstall = vi.spyOn(mutations, 'uninstall');
     let current = before;
     const panel = await open({
-      inventory: { ...inventoryStub(() => current), getInventory: () => validation },
-      experimentalApplyToAllProfiles: { availability: () => current === before ? availability : publication },
+      inventory: { ...inventoryStub(() => current), getInventory: () => validation.promise },
+      experimentalApplyToAllProfiles: { availability: () => current === before ? availability : publication.promise },
       mutations,
     });
     current = applied;
@@ -457,8 +461,8 @@ describe('change completion', () => {
     await settle();
     // Resolve availability one microtask later, so the refresh publishes after the
     // mutation has entered the service's promise queue but before its runner would start.
-    finishValidation();
-    queueMicrotask(finishAvailability);
+    validation.finish();
+    queueMicrotask(publication.finish);
     await refresh;
     await settle();
     expect(panel.posted[0]).toMatchObject({ type: 'inventory', inventory: applied });
@@ -469,10 +473,7 @@ describe('change completion', () => {
   });
 
   it('counts receipt and publication of one unrelated refresh only once during a retry', async () => {
-    const availability = { enabled: true, commandAvailable: true, eligibleExtensionIds: [] };
-    let finishAvailability!: () => void;
-    const blocked = new Promise<typeof availability>((resolve) => (finishAvailability = () => resolve(availability)));
-    const checkAvailability = vi.fn().mockResolvedValueOnce(availability).mockReturnValue(blocked);
+    const { checkAvailability, finishAvailability } = delayedAvailability();
     let refresh!: Promise<void>;
     const getInventory = vi.fn()
       .mockImplementationOnce(async () => {
