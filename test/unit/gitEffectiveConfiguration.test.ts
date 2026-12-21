@@ -4,7 +4,7 @@ import { renderEffectiveConfiguration } from '../../src/git/effectiveConfigurati
 
 const snapshot: GitConfigSnapshot = {
   kind: 'ok',
-  repository: { name: 'repo', root: '/code/repo', gitDir: '/code/repo/.git' },
+  repository: { name: 'repo', root: '/code/repo', gitDir: '/code/repo/.git', configPath: '/code/repo/.git/config' },
   identity: [],
   files: [],
   entries: [

@@ -62,7 +62,13 @@ export interface GitIdentityValue {
   emailFallbackSuppression?: GitEmailFallbackSuppression;
 }
 
-export type GitRepository = { name: string; root: string; gitDir: string };
+export type GitRepository = {
+  name: string;
+  root: string;
+  gitDir: string;
+  /** The repository config shared by all worktrees, which can be outside this worktree's Git directory. */
+  configPath: string;
+};
 
 export type GitConfigSnapshot = {
   kind: 'ok';
@@ -238,8 +244,8 @@ export function gitConfigWatchFiles(home: string, result: GitConfigResult, env: 
     }
   }
   if (result.repository) {
-    const { gitDir } = result.repository;
-    files.push(path.join(gitDir, 'HEAD'), path.join(gitDir, 'config'), path.join(gitDir, 'config.worktree'));
+    const { gitDir, configPath } = result.repository;
+    files.push(path.join(gitDir, 'HEAD'), configPath, path.join(gitDir, 'config.worktree'));
   }
   const global = env['GIT_CONFIG_GLOBAL']
     ? [env['GIT_CONFIG_GLOBAL']]
@@ -290,15 +296,18 @@ export class GitConfigService {
    */
   private async findRepository(git: GitRun, folder: string): Promise<GitRepository | undefined> {
     // Starting Git in a folder that is gone fails the same way as Git itself being absent.
-    if (!(await exists(folder))) return undefined;
-    const result = await git(['rev-parse', '--absolute-git-dir', '--show-toplevel'], folder);
-    const [gitDir, root] = result.stdout.split(/\r?\n/);
-    if (result.code === 0 && gitDir && root) {
-      return { name: path.basename(root), root: path.resolve(root), gitDir: path.resolve(gitDir) };
+    // Resolve once so relative --git-path output uses Git's physical working directory.
+    const cwd = await fs.realpath(folder).catch(() => undefined);
+    if (!cwd) return undefined;
+    const result = await git(['rev-parse', '--absolute-git-dir', '--show-toplevel', '--git-path', 'config'], cwd);
+    const [gitDir, root, config] = result.stdout.split(/\r?\n/);
+    if (result.code === 0 && gitDir && root && config) {
+      const configPath = path.resolve(cwd, config);
+      return { name: path.basename(root), root: path.resolve(root), gitDir: path.resolve(gitDir), configPath };
     }
     // Git found a repository but no work tree: the folder is inside the `.git` folder itself.
-    if (gitDir) return undefined;
-    if (await hasGitEntryAbove(folder)) throw new Error(result.stderr.trim() || 'Git could not read this repository.');
+    if (gitDir && !root) return undefined;
+    if (await hasGitEntryAbove(cwd)) throw new Error(result.stderr.trim() || 'Git could not read this repository.');
     return undefined;
   }
 
