@@ -474,7 +474,9 @@ export class InventoryService {
       registryError = storage;
     } else {
       try {
-        rawProfiles = parseProfileRegistry(storage, () => noteSkippedEntries('globalStorage/storage.json'));
+        rawProfiles = parseProfileRegistry(storage, () => {
+          noteSkippedEntries('globalStorage/storage.json');
+        });
       } catch (e) {
         registryError = asError(e);
       }
@@ -485,7 +487,9 @@ export class InventoryService {
       if (text === undefined) return [];
       if (text instanceof Error) return text;
       try {
-        return parseExtensionsManifest(text, () => noteSkippedEntries(label));
+        return parseExtensionsManifest(text, () => {
+          noteSkippedEntries(label);
+        });
       } catch (e) {
         return asError(e);
       }

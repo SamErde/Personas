@@ -700,6 +700,7 @@ describe('InventoryService', () => {
       '[]',
       undefined,
     ];
+    const responses = registries.values();
     let reads = 0;
     const io = makeIo({
       [PATHS.globalExtensionsJson]: defaultManifest,
@@ -707,7 +708,11 @@ describe('InventoryService', () => {
     }, ['pub.other-1.0.0']);
     const service = new InventoryService(PATHS, {
       ...io,
-      readFile: async (p) => p === PATHS.storageJson ? registries[reads++] : io.readFile(p),
+      readFile: async (p) => {
+        if (p !== PATHS.storageJson) return io.readFile(p);
+        reads++;
+        return responses.next().value;
+      },
     });
     const workspace = workspaceService();
 
@@ -797,9 +802,12 @@ describe('InventoryService', () => {
   ])(
     'rechecks confirmed orphan folders after a change during the prompt (%s)',
     async (change) => {
-      const files: Record<string, string | Error> = { [PATHS.storageJson]: storageJson };
+      const files = new Map<string, string | Error>([[PATHS.storageJson, storageJson]]);
       const dirs = ['pub.beta-1.0.0', 'pub.other-1.0.0'];
-      const service = new InventoryService(PATHS, makeIo(files, dirs));
+      const service = new InventoryService(PATHS, {
+        ...makeIo({}, dirs),
+        readFile: async (p) => files.get(p),
+      });
       const trashed: string[] = [];
       const results: { folderName: string; ok: boolean }[] = [];
       const actions = new MatrixActions({
@@ -808,13 +816,14 @@ describe('InventoryService', () => {
         ui: {
           confirm: async () => {
             dirs.push('pub.beta-2.0.0', 'pub.other-2.0.0');
-            if (!change.includes('obsolete')) files['/data/User/profiles/aaa/extensions.json'] = profileManifest;
-            if (change === 'array root') files[PATHS.storageJson] = '[]';
-            if (change === 'invalid profile list') files[PATHS.storageJson] = '{"userDataProfiles":{}}';
-            if (change === 'missing registry') delete files[PATHS.storageJson];
-            if (change === 'unreadable manifest') files['/data/User/profiles/aaa/extensions.json'] = new Error('locked');
-            if (change === 'obsolete') files[PATHS.obsoleteFile] = '{"pub.beta-1.0.0": true}';
-            if (change === 'malformed obsolete') files[PATHS.obsoleteFile] = '["pub.beta-1.0.0"]';
+            const work = '/data/User/profiles/aaa/extensions.json';
+            if (!change.includes('obsolete')) files.set(work, profileManifest);
+            if (change === 'array root') files.set(PATHS.storageJson, '[]');
+            if (change === 'invalid profile list') files.set(PATHS.storageJson, '{"userDataProfiles":{}}');
+            if (change === 'missing registry') files.delete(PATHS.storageJson);
+            if (change === 'unreadable manifest') files.set(work, new Error('locked'));
+            if (change === 'obsolete') files.set(PATHS.obsoleteFile, '{"pub.beta-1.0.0": true}');
+            if (change === 'malformed obsolete') files.set(PATHS.obsoleteFile, '["pub.beta-1.0.0"]');
             return true;
           },
           inform: () => {},

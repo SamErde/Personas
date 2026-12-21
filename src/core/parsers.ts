@@ -67,7 +67,7 @@ function parseObject(text: string, file: string): Record<string, unknown> {
 }
 
 export function parseProfileRegistry(text: string, onSkippedEntries?: () => void): RawProfile[] {
-  const list = parseObject(text, 'storage.json')['userDataProfiles'];
+  const list = parseObject(text, 'storage.json').userDataProfiles;
   if (list === undefined) return [];
   if (!Array.isArray(list)) throw new ParseError('storage.json: userDataProfiles is not an array');
   const profiles: RawProfile[] = [];
@@ -89,7 +89,7 @@ export function parseProfileRegistry(text: string, onSkippedEntries?: () => void
  * are ignored individually and reported so one bad association cannot hide all valid ones.
  */
 export function parseWorkspaceProfileAssociations(text: string): ParsedWorkspaceProfileAssociations {
-  const associations = parseObject(text, 'storage.json')['profileAssociations'];
+  const associations = parseObject(text, 'storage.json').profileAssociations;
   if (associations === undefined) return { workspaces: new Map(), warnings: [] };
   if (typeof associations !== 'object' || associations === null || Array.isArray(associations)) {
     return {

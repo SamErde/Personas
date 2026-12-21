@@ -117,7 +117,7 @@ Create, rename, and delete VS Code profiles in VS Code's built-in Profiles edito
 An extension is **orphaned** when it's still on disk but no profile includes it, and it isn't applied to all profiles. Orphans are found per extension, not per version.
 
 - In the matrix, switch to **All** to see orphaned extensions struck through.
-- Select **Review N orphaned…**, or **Review…** in the VS Code Profiles view. This lists every on-disk version folder of each orphaned extension, with its size and last-modified date.
+- Select **Review N orphaned…**, or **Review…** in the VS Code Profiles view. The list shows each orphaned extension's version folders, their sizes and last-modified dates. It excludes folders VS Code has marked as obsolete.
 - Select the folders you want to remove. After you confirm, Personas checks again and moves only the selected folders it can still verify as orphaned to the Trash or Recycle Bin. A warning lists any folders skipped or left behind.
 
 An older version folder of an extension that some profile still uses is not an orphan, so it isn't listed or removed here. Pruning old versions is planned ([#164](https://github.com/SamErde/Personas/issues/164)).
