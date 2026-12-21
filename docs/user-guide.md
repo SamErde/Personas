@@ -32,7 +32,7 @@ The matrix shows every extension against every profile. Open it from the VS Code
 
 Each profile is a column and each extension is a row. A checkbox means you can change that cell: check it to install the extension in that profile, or clear it to uninstall. Uninstalling an extension from the last profile that has it asks you to confirm first.
 
-A spinner marks a pending change. You can keep keyboard focus on that checkbox, but you can't toggle it again until the change finishes, fails, or is cancelled. Refreshing the matrix updates the displayed installation state while the change is pending. Bulk changes and the experimental apply action temporarily lock all checkboxes in that row.
+A spinner marks a pending change. You can keep keyboard focus on that checkbox, but you can't toggle it again until the change finishes, fails, or is cancelled. Automatic refreshes can update the displayed installation state without unlocking the pending checkbox. Bulk changes and the experimental apply action temporarily lock all checkboxes in that row.
 
 Cells that can't be changed show a symbol, and each symbol differs in shape as well as color. Select **Legend** for the same list in the matrix.
 

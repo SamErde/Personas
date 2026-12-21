@@ -141,7 +141,7 @@ function uninstallQuestion(inv: Inventory, extId: string, profile: Profile): str
   const lastProfile = direct.length === 1 && direct[0] === profile.id;
   const cascade = cascadeWarning(inv, profile.isDefault);
   if (!lastProfile && !cascade) return undefined;
-  const displayName = inv.extensions.find((e) => e.id === extId)!.displayName;
+  const displayName = inv.extensions.find((e) => e.id === extId)?.displayName ?? extId;
   const question = lastProfile
     ? `"${displayName}" is installed only in the "${profile.name}" profile. Uninstall it from your last profile?`
     : `Uninstall "${displayName}" from the "${profile.name}" profile?`;

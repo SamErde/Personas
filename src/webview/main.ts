@@ -341,7 +341,9 @@ function buildCardContent(ext: RowVm): void {
       "Leaves Apply Extension to all Profiles unchanged. New profiles can inherit the extension from Default.";
     installAllBtn.disabled = rowPending;
     installAllBtn.classList.toggle('in-flight', bulkInFlight);
-    installAllBtn.addEventListener('click', () => requestChange({ type: 'installInEveryProfile', extId: ext.id }));
+    installAllBtn.addEventListener('click', () => {
+      requestChange({ type: 'installInEveryProfile', extId: ext.id });
+    });
     actions.append(installAllBtn);
 
     if (inventory && removeFromEveryProfileTargets(inventory, ext.id).length > 0) {
@@ -350,7 +352,9 @@ function buildCardContent(ext: RowVm): void {
       removeAllBtn.title = 'Uninstall from every eligible profile where the extension is directly installed.';
       removeAllBtn.disabled = rowPending;
       removeAllBtn.classList.toggle('in-flight', bulkInFlight);
-      removeAllBtn.addEventListener('click', () => requestChange({ type: 'removeFromEveryProfile', extId: ext.id }));
+      removeAllBtn.addEventListener('click', () => {
+        requestChange({ type: 'removeFromEveryProfile', extId: ext.id });
+      });
       actions.append(removeAllBtn);
     }
   }
@@ -365,7 +369,9 @@ function buildCardContent(ext: RowVm): void {
       'Uses an undocumented VS Code command after confirmation, then verifies the saved state.';
     experimentalBtn.disabled = rowPending;
     experimentalBtn.classList.toggle('in-flight', bulkInFlight);
-    experimentalBtn.addEventListener('click', () => requestChange({ type: 'applyToAllProfiles', extId: ext.id }));
+    experimentalBtn.addEventListener('click', () => {
+      requestChange({ type: 'applyToAllProfiles', extId: ext.id });
+    });
     actions.append(experimentalBtn);
   }
 
@@ -666,7 +672,9 @@ function buildContent(): void {
       icon: extIcon,
       isPending: cellPending,
       attachHoverCard,
-      toggleCell: (extId, profileId, install) => requestChange({ type: 'toggleCell', extId, profileId, install }),
+      toggleCell: (extId, profileId, install) => {
+        requestChange({ type: 'toggleCell', extId, profileId, install });
+      },
       showApplyToAllProfilesGuide: (extId) => post({ type: 'showApplyToAllProfilesGuide', extId }),
       showWorkspaceEnablementGuide: (extId) => post({ type: 'showWorkspaceEnablementGuide', extId }),
     }, groups),

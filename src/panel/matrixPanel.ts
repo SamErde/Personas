@@ -113,7 +113,9 @@ export class MatrixPanel {
     panel.onDidChangeViewState(() => {
       if (panel.visible && this.undelivered.size) {
         // The inventory preceding the completion may also have been missed while hidden.
-        void this.refresh().catch(() => this.retrySettlements());
+        void this.refresh().catch(() => {
+          this.retrySettlements();
+        });
       }
     });
     panel.webview.onDidReceiveMessage((m: MatrixToHost) => {

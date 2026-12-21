@@ -75,11 +75,15 @@ export function profileCell(profile: Profile, extension: ExtensionRecord | undef
     : extension.installedIn.includes(profile.id)
       ? 'installed'
       : 'notInstalled';
-  if (profile.inheritsDefaultExtensions) return cell(install, 'inheritsDefault');
-  if (warned.unreadable.has(profile.id)) return cell(install, 'unreadable');
-  if (warned.profileRegistry.has(profile.id)) return cell(install, 'profileRegistry');
-  if (warned.duplicateName.has(profile.id)) return cell(install, 'duplicateName');
-  return cell(install);
+  return cell(install, profileReadOnlyReason(profile, warned));
+}
+
+function profileReadOnlyReason(profile: Profile, warned: ProfileWarnings): ReadOnlyReason | undefined {
+  if (profile.inheritsDefaultExtensions) return 'inheritsDefault';
+  if (warned.unreadable.has(profile.id)) return 'unreadable';
+  if (warned.profileRegistry.has(profile.id)) return 'profileRegistry';
+  if (warned.duplicateName.has(profile.id)) return 'duplicateName';
+  return undefined;
 }
 
 // Propagated membership (inherited or applied to all) must never authorize a profile CLI call.
