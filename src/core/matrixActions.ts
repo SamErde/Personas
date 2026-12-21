@@ -192,7 +192,10 @@ function affectedInheritors(inv: Inventory): Inheritor[] {
 // Distinct profiles (or even distinct lists of names) can render the same warning.
 function sameInheritors(current: Inheritor[], expected: Inheritor[]): boolean {
   return current.length === expected.length &&
-    current.every((p, i) => p.id === expected[i]?.id && p.name === expected[i]?.name);
+    current.every((p, i) => {
+      const confirmed = expected.at(i);
+      return p.id === confirmed?.id && p.name === confirmed?.name;
+    });
 }
 
 function cascadeWarning(inheriting: Inheritor[]): string {
