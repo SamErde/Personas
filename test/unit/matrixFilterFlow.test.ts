@@ -37,6 +37,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('keeps cleanup failures visible through the refresh and a queued orphan list until dismissed', () => {
+  send({ type: 'orphans', orphans: [] });
+  send({ type: 'cleanupResult', results: [
+    { folderName: 'pub.old-1.0.0', ok: false, error: 'skipped' },
+    { folderName: 'pub.other-1.0.0', ok: true },
+  ] });
+  send({ type: 'inventory', inventory: inv, icons: {} });
+  const warning = () => document.querySelector<HTMLElement>('.content .warning');
+  expect(warning()?.textContent).toContain('pub.old-1.0.0 (skipped)');
+  expect(warning()?.textContent).not.toContain('pub.other');
+  send({ type: 'orphans', orphans: [] });
+  expect(warning()?.textContent).toContain('pub.old-1.0.0 (skipped)');
+  warning()!.querySelector('button')!.click();
+  expect(warning()).toBeNull();
+});
+
 describe('view chips', () => {
   it('are All and Applied to all profiles, in a group named View', () => {
     const group = document.querySelector<HTMLElement>('.toolbar [role="group"][aria-label="View"]');

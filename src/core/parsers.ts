@@ -52,15 +52,24 @@ function parseJson(text: string, what: string): unknown {
   try {
     return JSON.parse(text);
   } catch (e) {
+    // Native JSON errors can quote unrelated private registry data in webview warnings.
+    if (what === 'storage.json') throw new ParseError('storage.json: invalid JSON');
     throw new ParseError(`${what}: invalid JSON — ${String(e)}`);
   }
 }
 
-export function parseProfileRegistry(text: string): RawProfile[] {
-  const root = parseJson(text, 'storage.json');
-  if (typeof root !== 'object' || root === null) throw new ParseError('storage.json: not an object');
-  const list = (root as Record<string, unknown>)['userDataProfiles'];
-  if (!Array.isArray(list)) return [];
+function parseObject(text: string, file: string): Record<string, unknown> {
+  const root = parseJson(text, file);
+  if (typeof root !== 'object' || root === null || Array.isArray(root)) {
+    throw new ParseError(`${file}: not an object`);
+  }
+  return root as Record<string, unknown>;
+}
+
+export function parseProfileRegistry(text: string, onSkippedEntries?: () => void): RawProfile[] {
+  const list = parseObject(text, 'storage.json').userDataProfiles;
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) throw new ParseError('storage.json: userDataProfiles is not an array');
   const profiles: RawProfile[] = [];
   for (const entry of list) {
     if (typeof entry !== 'object' || entry === null) continue;
@@ -71,6 +80,7 @@ export function parseProfileRegistry(text: string): RawProfile[] {
       typeof flags === 'object' && flags !== null && (flags as Record<string, unknown>)['extensions'] === true;
     profiles.push({ location: e['location'], name: e['name'], inheritsDefaultExtensions: inherits });
   }
+  if (profiles.length < list.length) onSkippedEntries?.();
   return profiles;
 }
 
@@ -79,9 +89,7 @@ export function parseProfileRegistry(text: string): RawProfile[] {
  * are ignored individually and reported so one bad association cannot hide all valid ones.
  */
 export function parseWorkspaceProfileAssociations(text: string): ParsedWorkspaceProfileAssociations {
-  const root = parseJson(text, 'storage.json');
-  if (typeof root !== 'object' || root === null) throw new ParseError('storage.json: not an object');
-  const associations = (root as Record<string, unknown>)['profileAssociations'];
+  const associations = parseObject(text, 'storage.json').profileAssociations;
   if (associations === undefined) return { workspaces: new Map(), warnings: [] };
   if (typeof associations !== 'object' || associations === null || Array.isArray(associations)) {
     return {
@@ -111,7 +119,7 @@ export function parseWorkspaceProfileAssociations(text: string): ParsedWorkspace
   return { workspaces, warnings };
 }
 
-export function parseExtensionsManifest(text: string): ManifestEntry[] {
+export function parseExtensionsManifest(text: string, onSkippedEntries?: () => void): ManifestEntry[] {
   const root = parseJson(text, 'extensions.json');
   if (!Array.isArray(root)) throw new ParseError('extensions.json: expected a JSON array');
   const entries: ManifestEntry[] = [];
@@ -145,6 +153,7 @@ export function parseExtensionsManifest(text: string): ManifestEntry[] {
       ...(source !== undefined ? { source } : {}),
     });
   }
+  if (entries.length < root.length) onSkippedEntries?.();
   return entries;
 }
 
@@ -211,9 +220,7 @@ export function normalizeExtensionId(id: string): string {
 
 export function parseObsolete(text: string): string[] {
   if (text.trim() === '') return [];
-  const root = parseJson(text, '.obsolete');
-  if (typeof root !== 'object' || root === null) return [];
-  return Object.entries(root as Record<string, unknown>)
+  return Object.entries(parseObject(text, '.obsolete'))
     .filter(([, v]) => v === true)
     .map(([k]) => k);
 }

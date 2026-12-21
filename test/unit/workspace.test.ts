@@ -774,9 +774,9 @@ describe('workspace activity counts and service failures', () => {
     ).toEqual({ enabled: 2, notEnabled: 1, unknown: 1, workspaceLocal: 1 });
   });
 
-  it('returns no workspace without touching injected storage or runtime sources', async () => {
+  it('returns no workspace without touching local discovery or runtime sources', async () => {
     let touched = false;
-    const service = new WorkspaceInventoryService('storage.json', {
+    const service = new WorkspaceInventoryService({
       getDescriptor: () => undefined,
       getRuntimeExtensions: () => {
         touched = true;
@@ -790,27 +790,25 @@ describe('workspace activity counts and service failures', () => {
         touched = true;
         return undefined;
       },
-      readFile: async () => {
-        touched = true;
-        return undefined;
-      },
     });
-    expect(await service.getWorkspaceInventory(inventory())).toBeUndefined();
+    expect(await service.getWorkspaceInventory({ inventory: inventory(), storage: '{}' })).toBeUndefined();
     expect(service.watchedTargets()).toEqual([]);
     expect(touched).toBe(false);
   });
 
   it('turns missing association storage and thrown runtime reads into visible Unknown evidence', async () => {
-    const service = new WorkspaceInventoryService('storage.json', {
+    const service = new WorkspaceInventoryService({
       getDescriptor: () => descriptor,
       getRuntimeExtensions: () => {
         throw new Error('host unavailable');
       },
       listEntries: async () => [],
       readCandidateFile: async () => undefined,
-      readFile: async () => undefined,
     });
-    const result = await service.getWorkspaceInventory(inventory());
+    const result = await service.getWorkspaceInventory({
+      inventory: inventory(),
+      storage: new Error('globalStorage/storage.json is missing.'),
+    });
     expect(result?.extensions[0]?.state).toBe('unknown');
     expect(result?.warnings.join(' ')).toContain('storage.json is missing');
     expect(result?.warnings.join(' ')).toContain('host unavailable');

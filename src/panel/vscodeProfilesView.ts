@@ -97,7 +97,8 @@ export class VsCodeProfilesViewProvider implements vscode.WebviewViewProvider {
       this.post(this.lastState);
       return;
     }
-    const inventory = await setup.inventory.getInventory();
+    const snapshot = await setup.inventory.getInventorySnapshot();
+    const { inventory } = snapshot;
     const counts = profileExtensionCounts(inventory);
     const profiles = shownInventory(inventory).profiles.map((p) => ({
       id: p.id,
@@ -111,7 +112,7 @@ export class VsCodeProfilesViewProvider implements vscode.WebviewViewProvider {
       filePath: profileManifestPath(setup.paths, p),
     }));
     const orphanedCount = orphanCount(inventory);
-    const workspaceInventory = await setup.workspace.getWorkspaceInventory(inventory);
+    const workspaceInventory = await setup.workspace.getWorkspaceInventory(snapshot);
     if (generation !== this.renderGeneration) return;
     const workspace: HomeWorkspaceVm | undefined = workspaceInventory
       ? {

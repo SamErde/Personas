@@ -107,7 +107,11 @@ it('guards, applies, verifies, and remains idempotent without retrying failures'
     await expect(cancelled.value.apply('pub.alpha', decline)).resolves.toEqual({ kind: 'cancelled' });
     expect(cancelled.log).toEqual([]);
 
-    const unknownScope = service([{ ...snapshot, applicationScopeStateKnown: false }]);
+    const incompleteProfiles = { ...snapshot, applicationScopeStateKnown: false };
+    const unknownScope = service([incompleteProfiles]);
+    await expect(unknownScope.value.availability(incompleteProfiles)).resolves.toEqual({
+      enabled: true, commandAvailable: true, eligibleExtensionIds: [],
+    });
     await expect(unknownScope.value.apply('pub.alpha', shouldNotConfirm)).resolves.toMatchObject({
       kind: 'fallback', reason: expect.stringContaining('current application-scope state'),
     });

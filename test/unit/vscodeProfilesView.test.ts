@@ -36,11 +36,11 @@ function resolve(extensionFolders: string[] = [], visible = true) {
     readPackageMeta: async () => undefined,
   };
   const inventory = new InventoryService(paths, io);
-  const getInventory = vi.spyOn(inventory, 'getInventory');
+  const getInventorySnapshot = vi.spyOn(inventory, 'getInventorySnapshot');
   mock.services = { inventory, paths, workspace: { getWorkspaceInventory: async () => undefined } };
   const page = fakeView<HostToVsCodeProfiles, VsCodeProfilesToHost>(visible);
   new VsCodeProfilesViewProvider(fakeContext()).resolveWebviewView(page.view);
-  return { getInventory, page };
+  return { getInventorySnapshot, page };
 }
 
 /** The view shown for the first time: it resolves, then its page's script sends `ready`. */
@@ -61,14 +61,14 @@ async function staysClosed(posted: HostToVsCodeProfiles[]): Promise<void> {
 const matrixOpened = () => vscodeState.commands.filter((command) => command === 'personas.showMatrix').length;
 
 it('reads the profiles once per show of the view', async () => {
-  const { getInventory, page } = show();
+  const { getInventorySnapshot, page } = show();
   await settled(page.posted, 1);
-  expect(getInventory).toHaveBeenCalledTimes(1);
+  expect(getInventorySnapshot).toHaveBeenCalledTimes(1);
 
   page.reshow();
   // The last known state, then the fresh state.
   await settled(page.posted, 2);
-  expect(getInventory).toHaveBeenCalledTimes(2);
+  expect(getInventorySnapshot).toHaveBeenCalledTimes(2);
 });
 
 it('paints the last known state as soon as a reshown view is ready', async () => {
