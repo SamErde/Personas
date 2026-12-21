@@ -72,19 +72,18 @@ export class PowerShellService {
     }
     const generation = ++this.generation;
     const discovered = await this.discover(effective.includeWindowsPowerShell);
-    const initialEditions = cloneEditions(discovered);
-    for (const edition of initialEditions) {
+    const working = cloneEditions(discovered);
+    for (const edition of working) {
       await this.applyEditionCache(edition);
       this.deduplicateHomes(edition);
     }
-    const pending = initialEditions.filter(needsResolution);
-    pending.forEach(edition => { edition.resolving = true; });
+    const initialEditions = this.initialEditions(working, effective.allowRuntimeDiscovery);
     const initial = await this.compose(initialEditions);
     if (generation === this.generation) this.current = initial;
 
-    if (!pending.length) return {initial, settled:Promise.resolve(undefined), generation};
-    const working = cloneEditions(initialEditions);
-    const settled = this.settle(generation, working, effective);
+    const settled = initialEditions.some(edition => edition.resolving)
+      ? this.settle(generation, working, effective)
+      : Promise.resolve(undefined);
     return {initial, settled, generation};
   }
 
@@ -238,14 +237,35 @@ export class PowerShellService {
       directories.set(this.directoryKey(result.userDirectory), result.userDirectory);
     }
     this.applyDirectoryAgreement(edition, directories);
+  }
+
+  /** Display registry paths immediately, keeping them out of runtime agreement checks. */
+  private initialEditions(working: EditionInfo[], allowRuntime: boolean): EditionInfo[] {
+    const initial = cloneEditions(working);
+    for (const edition of initial) {
+      const fallback = this.cachedRegistryDirectory(edition);
+      if (fallback) edition.userDirectory = fallback;
+      const verify = fallback && allowRuntime && this.canVerifyFallback(edition);
+      if (verify || needsResolution(edition)) edition.resolving = true;
+    }
+    return initial;
+  }
+
+  private cachedRegistryDirectory(edition: EditionInfo): string | undefined {
     const documents = this.resolvedRegistryDocuments;
     const useRegistry = [
       !edition.userDirectory, this.platform === 'win32', edition.installations.length > 0,
       edition.reason !== disagreementReason, documents,
     ].every(Boolean);
-    if (useRegistry) {
-      edition.userDirectory = userProfileDirectory(this.platform, edition.edition, process.env, '', documents);
-    }
+    return useRegistry ? userProfileDirectory(this.platform, edition.edition, process.env, '', documents) : undefined;
+  }
+
+  private canVerifyFallback(edition: EditionInfo): boolean {
+    return edition.installations.some(({executable}) => {
+      // A concurrent probe may have succeeded since applyEditionCache read this installation.
+      const cached = this.outcomes.get(executable);
+      return !cached || 'result' in cached || this.inFlight.has(executable);
+    });
   }
 
   private async validCachedResult(
