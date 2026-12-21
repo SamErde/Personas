@@ -7,6 +7,7 @@ import { createCliRunner } from '../../src/core/cliRunner';
 import type { Platform } from '../../src/core/paths';
 import {
   GitConfigService,
+  gitConfigWatchFiles,
   withoutRepositoryOverrides,
   type GitConfigInclude,
   type GitConfigSnapshot,
@@ -35,18 +36,14 @@ async function sandbox(globalConfig: (dirs: { home: string; repo: string }) => s
   const repo = path.join(root, 'repo');
   await fs.mkdir(home);
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
-  const identityVariables = /^(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|EMAIL|GIT_CONFIG(?:_PARAMETERS)?)$/i;
-  const inherited = Object.fromEntries(Object.entries(withoutRepositoryOverrides(process.env))
-    .filter(([name]) => !identityVariables.test(name)));
+  // Even the fixture's commit objects and template hooks must stay independent of the caller's Git.
+  const inherited = Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !/^(GIT_|EMAIL$|XDG_CONFIG_HOME$)/i.test(name)));
   const env: NodeJS.ProcessEnv = {
-    // No repository the caller's environment names: every `git init` and `git config --local` a
-    // test runs with this environment must land in the sandbox, never in the caller's repository.
     ...inherited,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
     HOME: home,
-    // Config the developer's own environment injects must not reach these tests.
-    GIT_CONFIG_COUNT: '0',
     ...extraEnv,
   };
   execFileSync('git', ['init', '-q', '-b', 'main', repo], { env });
@@ -82,11 +79,67 @@ it('reports the effective identity with the file each value comes from', async (
 
   const snapshot = await inspect(service, path.join(repo, 'src'));
 
-  expect(snapshot.repository).toMatchObject({ name: 'repo', root: repo, gitDir: path.join(repo, '.git') });
+  expect(snapshot.repository).toMatchObject({
+    name: 'repo', root: repo, gitDir: path.join(repo, '.git'), configPath: path.join(repo, '.git', 'config'),
+  });
   expect(snapshot.identity).toEqual([
     { key: 'user.name', value: 'Base', scope: 'global', file: path.join(home, '.gitconfig') },
     { key: 'user.email', value: 'work@example.com', scope: 'global', file: path.join(home, 'work.inc') },
   ]);
+});
+
+it('resolves the config at the repository root and from a nested directory through a symlink', async () => {
+  const { root, repo, service } = await sandbox(() => base);
+  expect((await service.resolveRepository([repo]))?.configPath).toBe(path.join(repo, '.git', 'config'));
+  const link = path.join(root, 'link');
+  await fs.symlink(repo, link, 'junction');
+  const nested = path.join(link, 'src', 'sub');
+  await fs.mkdir(nested);
+  const repository = await service.resolveRepository([nested]);
+  expect(repository!.configPath).toBe(path.join(repository!.root, '.git', 'config'));
+});
+
+it.skipIf(platform === 'win32')('keeps a newline inside the subdirectory prefix Git reports', async () => {
+  const { repo, service } = await sandbox(() => base);
+  const folder = path.join(repo, 'a\nb', 'src');
+  await fs.mkdir(folder, { recursive: true });
+  expect((await service.resolveRepository([folder]))?.configPath).toBe(path.join(repo, '.git', 'config'));
+});
+
+it.each(['empty config', 'failed listing'])('watches the shared config in a linked worktree after an initial %s', async (scenario) => {
+  const { root, home, repo, env } = await sandbox(() => base);
+  const linked = path.join(root, 'linked');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'seed');
+  git(repo, 'worktree', 'add', '-q', '--detach', linked);
+  const gitDir = path.resolve(git(linked, 'rev-parse', '--absolute-git-dir'));
+  const shared = path.join(repo, '.git', 'config');
+  if (scenario === 'empty config') await fs.writeFile(shared, '');
+
+  const run = createCliRunner({ platform, timeoutMs: 20_000 });
+  let failListing = scenario === 'failed listing';
+  const service = new GitConfigService({
+    env,
+    gitPath: () => findGitExecutable([], { platform, env }),
+    run: async (executable, args, options) => {
+      if (failListing && args[0] === 'config' && args[1] === '--list') {
+        return { code: 1, stdout: '', stderr: 'listing failed' };
+      }
+      return run(executable, args, options);
+    },
+  });
+  const result = await service.inspect([linked]);
+  expect(result).toMatchObject(failListing ? { kind: 'error', message: 'listing failed' } : { kind: 'ok' });
+  expect(result.repository?.root).toBe(linked);
+  const watches = gitConfigWatchFiles(home, result, env);
+  expect(watches).toContain(shared);
+  expect(watches).toContain(path.join(gitDir, 'HEAD'));
+  expect(watches).toContain(path.join(gitDir, 'config.worktree'));
+  expect(watches).not.toContain(path.join(gitDir, 'config'));
+
+  failListing = false;
+  git(linked, 'config', '--local', 'user.name', 'Changed');
+  expect((await inspect(service, linked)).identity[0]).toMatchObject({ value: 'Changed', file: shared });
 });
 
 it('reports the environment variables Git uses for each role and keeps the configured identity', async () => {

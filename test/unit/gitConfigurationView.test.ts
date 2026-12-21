@@ -116,7 +116,9 @@ afterEach(() => {
 });
 
 const at = (...parts: string[]) => path.resolve('/', ...parts);
-const work: GitRepository = { name: 'work', root: at('code', 'work'), gitDir: at('code', 'work', '.git') };
+const work: GitRepository = {
+  name: 'work', root: at('code', 'work'), gitDir: at('code', 'work', '.git'), configPath: at('code', 'work', '.git', 'config'),
+};
 const globalFile = at('home', '.gitconfig');
 
 function snapshot(repository: GitRepository | null = work): GitConfigSnapshot {
@@ -138,7 +140,7 @@ function snapshot(repository: GitRepository | null = work): GitConfigSnapshot {
           { condition: 'onbranch:main', writtenPath: '~/gone.inc', path: at('home', 'gone.inc'), status: 'missing', includes: [] },
         ],
       },
-      ...(repository ? [{ scope: 'local', path: path.join(repository.gitDir, 'config'), includes: [] }] : []),
+      ...(repository ? [{ scope: 'local', path: repository.configPath, includes: [] }] : []),
     ],
     entries: [{ key: 'user.name', value: 'Base', scope: 'global', origin: `file:${globalFile}`, file: globalFile }],
   };
@@ -404,7 +406,8 @@ it.each([
   vi.stubEnv('XDG_CONFIG_HOME', '');
   const alpha = at('code', 'Alpha');
   const beta = at('code', 'Beta');
-  const betaDir = at('metadata', 'Beta');
+  const betaDir = at('metadata', 'worktrees', 'Beta');
+  const betaConfig = at('metadata', 'config');
   const home = at('home');
   let broken = true;
   const service = new GitConfigService({
@@ -414,14 +417,15 @@ it.each([
       const root = options?.cwd;
       if (!root) throw new Error('expected a Git working directory');
       const gitDir = root === beta ? betaDir : path.join(root, '.git');
-      if (args[0] === 'rev-parse') return { code: 0, stdout: `${gitDir}\n${root}\n`, stderr: '' };
+      const config = root === beta ? betaConfig : path.join(gitDir, 'config');
+      if (args[0] === 'rev-parse') return { code: 0, stdout: `${gitDir}\n${root}\n${config}\n\n`, stderr: '' };
       if (args.join(' ') !== 'config --list --show-origin --show-scope -z') throw new Error('unexpected Git command');
       if (root === beta && broken) {
         if (failure === 'ENOENT') throw Object.assign(new Error('missing'), { code: 'ENOENT' });
         if (failure === 'exception') throw new Error('timed out');
         return { code: 1, stdout: 'local\0file:partial\0user.name\nPrivate\0', stderr: 'bad config\n' };
       }
-      const stdout = `local\0file:${path.join(gitDir, 'config')}\0user.name\n${path.basename(root)}\0`;
+      const stdout = `local\0file:${config}\0user.name\n${path.basename(root)}\0`;
       return { code: 0, stdout, stderr: '' };
     },
   });
@@ -443,19 +447,20 @@ it.each([
   inspect.mockClear();
   change(path.join(alpha, '.git', 'config'));
   change(path.join(betaDir, 'unrelated'));
+  change(path.join(betaDir, 'config'));
   await vi.advanceTimersByTimeAsync(350);
   expect.soft(inspect).not.toHaveBeenCalled();
 
   inspect.mockClear();
   mock.treeChanged.mockClear();
   broken = false;
-  change(path.join(betaDir, 'config'));
+  change(betaConfig);
   await vi.advanceTimersByTimeAsync(350);
   expect(inspect).toHaveBeenCalledExactlyOnceWith([beta]);
   expect(mock.treeChanged).toHaveBeenCalledTimes(1);
   expect(mock.tree.message).toBeUndefined();
   expect(mock.tree.description).toBe('Beta');
-  expect(rows(view)[0]).toEqual(['user.name', `Beta · local, ${path.join(betaDir, 'config')}`, false]);
+  expect(rows(view)[0]).toEqual(['user.name', `Beta · local, ${betaConfig}`, false]);
   expect(documents.at(-1)).toContain(`# Repository: ${beta}`);
   expect(documents.at(-1)).toContain('user.name\n    Beta');
 });
@@ -549,7 +554,9 @@ it('refreshes when the active editor moves to another repository, not when it mo
   expect(service.inspect).not.toHaveBeenCalled();
 
   mock.activeFile = at('code', 'oss', 'c.ts');
-  service.current = { name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git') };
+  service.current = {
+    name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git'), configPath: at('code', 'oss', '.git', 'config'),
+  };
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);
