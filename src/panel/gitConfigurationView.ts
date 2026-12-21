@@ -3,7 +3,6 @@ import * as path from 'node:path';
 import { asError } from '../core/errors';
 import { fsPathKey, type Platform } from '../core/paths';
 import type {
-  GitConfigSnapshot,
   GitConfigFile,
   GitConfigInclude,
   GitConfigResult,
@@ -11,7 +10,7 @@ import type {
   GitIdentityValue,
   GitIncludeStatus,
 } from '../git/configService';
-import { gitHome, standardConfigFiles } from '../git/configService';
+import { gitConfigWatchFiles, gitHome } from '../git/configService';
 import { renderEffectiveConfiguration } from '../git/effectiveConfiguration';
 
 export type GitNode =
@@ -53,6 +52,7 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   private readonly onRefreshed: () => void;
   private result: GitConfigResult | undefined;
   private watchers: vscode.Disposable[] = [];
+  private watchedGitDir: string | undefined;
   private queue: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
   /** Whether the pending timer owes a full read, which a later editor move must not downgrade. */
@@ -244,12 +244,15 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
    * safe glob pattern (`active[1].inc`). A read already scheduled survives the watchers' renewal.
    */
   private watch(): void {
-    // A failed read keeps the last known watches: correcting the file that broke it must be seen.
-    if (this.tree.visible && this.result !== undefined && this.result.kind !== 'ok') return;
+    const result = this.result;
+    if (!this.tree.visible || !result) return this.releaseWatchers();
+    const gitDir = result.repository && fileKey(result.repository.gitDir);
+    // Preserve listed includes until a successful read or a known change of repository.
+    if (result.kind !== 'ok' && (!gitDir || gitDir === this.watchedGitDir)) return;
     this.releaseWatchers();
-    if (!this.tree.visible || this.result?.kind !== 'ok') return;
+    this.watchedGitDir = gitDir;
     const byFolder = new Map<string, Set<string>>();
-    for (const file of [...watchedFiles(this.result), ...standardConfigFiles(this.home, this.result.repository)]) {
+    for (const file of gitConfigWatchFiles(this.home, result)) {
       const folder = path.dirname(file);
       byFolder.set(folder, (byFolder.get(folder) ?? new Set()).add(fileKey(file)));
     }
@@ -266,6 +269,7 @@ export class GitConfigurationView implements vscode.TreeDataProvider<GitNode>, v
   }
 
   private releaseWatchers(): void {
+    this.watchedGitDir = undefined;
     for (const watcher of this.watchers.splice(0)) watcher.dispose();
   }
 
@@ -309,23 +313,6 @@ function identityWarning({
 }
 
 const fileKey = (file: string) => fsPathKey(file, process.platform as Platform);
-
-/** Every listed file, and the repository's HEAD. */
-function watchedFiles(snapshot: GitConfigSnapshot): string[] {
-  const files: string[] = [];
-  const add = (includes: readonly GitConfigInclude[]): void => {
-    for (const include of includes) {
-      files.push(include.path);
-      add(include.includes);
-    }
-  };
-  for (const file of snapshot.files) {
-    files.push(file.path);
-    add(file.includes);
-  }
-  if (snapshot.repository) files.push(path.join(snapshot.repository.gitDir, 'HEAD'));
-  return files;
-}
 
 function expandedIf(includes: readonly unknown[]): vscode.TreeItemCollapsibleState {
   return includes.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None;
