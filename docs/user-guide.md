@@ -32,6 +32,8 @@ The matrix shows every extension against every profile. Open it from the VS Code
 
 Each profile is a column and each extension is a row. A checkbox means you can change that cell: check it to install the extension in that profile, or clear it to uninstall. Uninstalling an extension from the last profile that has it asks you to confirm first.
 
+A spinner marks a pending change. You can keep keyboard focus on that checkbox, but you can't toggle it again until the change finishes, fails, or is cancelled. Automatic refreshes can update the displayed installation state without unlocking the pending checkbox. Bulk changes and the experimental apply action temporarily lock all checkboxes in that row.
+
 Cells that can't be changed show a symbol, and each symbol differs in shape as well as color. Select **Legend** for the same list in the matrix.
 
 | Symbol | Meaning |
@@ -50,10 +52,12 @@ Hover over an extension's name, or move keyboard focus to it, to see its publish
 
 For an extension already applied to all profiles, **Change in VS Code…** opens the native flow.
 
-- **Install in every profile** installs the extension separately into each profile. Unlike an extension applied to all profiles, profiles you create later won't get it.
-- **Remove from every profile** uninstalls it from every profile where it's installed directly.
+- **Install in every profile** installs the extension separately in each eligible existing profile where it is missing. It leaves VS Code's **Apply Extension to all Profiles** setting unchanged. New profiles that inherit Default's extensions also inherit this extension if Default has it.
+- **Remove from every profile** uninstalls it from every eligible profile where it's installed directly.
 - **Apply to all profiles (Experimental)…** is available by default for an ordinary local extension in the active profile on the source-inspected/tested VS Code 1.101-1.148 range. After a compatibility warning and confirmation, Personas invokes VS Code's undocumented command and reports success only after re-reading the saved state. The action is unavailable when the state is uncertain, the command is missing, the running VS Code version is outside that range, or the extension is built-in, remote, workspace-local, an extension pack, or part of a dependency/pack relationship.
 - **Use VS Code instead…** (or **Apply to all profiles…** when the experiment is unavailable) opens the Extensions view at the extension so you can use VS Code's native **Apply Extension to all Profiles** option. This guided flow is always retained.
+
+Before each install or uninstall, Personas rechecks the profile and extension. During a bulk change, it checks all remaining confirmed profiles before each step. If any is no longer eligible, the bulk action stops and the matrix refreshes. Changes already made stay in effect.
 
 Turn off `personas.experimentalFeatures.enabled` to remove experimental actions. It is an application setting, so a workspace cannot enable it.
 

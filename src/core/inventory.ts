@@ -1,6 +1,6 @@
 import { asError } from './errors';
-import { disabledProfileIds, isAgentsWindowProfile } from './inventoryQueries';
-export { directInstallProfileIds, removeFromEveryProfileTargets } from './inventoryQueries';
+import { isAgentsWindowProfile } from './inventoryQueries';
+export { directInstallProfileIds, installInEveryProfileTargets, removeFromEveryProfileTargets } from './inventoryQueries';
 import { pathFor, type Platform, type ResolvedPaths, type WatchTarget } from './paths';
 import {
   type ManifestEntry,
@@ -347,21 +347,6 @@ function isSafeIconRelPath(icon: string): boolean {
   if (icon.startsWith('/') || icon.startsWith('\\')) return false;
   if (/^[A-Za-z]:/.test(icon)) return false;
   return !icon.split(/[/\\]/).includes('..');
-}
-
-/**
- * Profiles "Install in every profile" should target: non-inheriting (inheriting profiles can't
- * hold a direct install), not disabled by a parse warning, and not already installed.
- * Extensions applied to all profiles are never targeted: they are already active in every
- * profile via VS Code's native flag, so per-profile CLI installs are meaningless.
- */
-export function installInEveryProfileTargets(inventory: Inventory, extId: string): Profile[] {
-  const ext = inventory.extensions.find((e) => e.id === extId);
-  if (!ext || ext.applyToAllProfiles) return [];
-  const disabledIds = disabledProfileIds(inventory);
-  return inventory.profiles.filter(
-    (p) => !p.inheritsDefaultExtensions && !disabledIds.has(p.id) && !ext.installedIn.includes(p.id),
-  );
 }
 
 export interface ProfileExtensionCounts {

@@ -19,6 +19,11 @@ export class MatrixPanel {
    * the host holds the view and sends it to the next panel. It is not saved across restarts.
    */
   private static sessionViewState: MatrixViewState | undefined;
+  // The CLI service outlives a panel. Keep validation, confirmation and execution together
+  // even if the user closes the panel and starts another change from a new one.
+  private static changeQueue: Promise<void> = Promise.resolve();
+  private static inventoryRevision = 0;
+  private static publishedRevision = 0;
 
   static show(context: vscode.ExtensionContext, services: Services): void {
     MatrixPanel.open(context, services, undefined);
@@ -54,6 +59,7 @@ export class MatrixPanel {
   private refreshQueue: Promise<void> = Promise.resolve();
   private messageQueue: Promise<void> = Promise.resolve();
   private readonly actions: MatrixActions | undefined;
+  private readonly undelivered = new Set<string>();
 
   private constructor(
     private readonly panel: vscode.WebviewPanel,
@@ -63,21 +69,55 @@ export class MatrixPanel {
      *  can't-manage state and every mutating message is guarded out in `onMessage`. */
     private readonly unsupportedReason: string | undefined,
   ) {
+    // The change queue permits one validation at a time. Watcher refreshes run independently
+    // and can publish newer membership while the older scan is still reading package metadata.
+    let checkedRevision = -1;
+    let publicationLimit = -1;
+    const isCurrent = () =>
+      checkedRevision === MatrixPanel.inventoryRevision && MatrixPanel.publishedRevision <= publicationLimit;
+    const requireCurrent = () => {
+      if (!isCurrent()) {
+        throw new Error('The matrix refreshed during validation. Review the current profiles and try again.');
+      }
+    };
     this.actions = services && new MatrixActions({
-      mutations: services.mutations,
+      mutations: {
+        install: (id, profile) => services.mutations.install(id, profile, requireCurrent),
+        uninstall: (id, profile) => services.mutations.uninstall(id, profile, requireCurrent),
+      },
       cleanup: services.cleanup,
       ui: {
         confirm: async (message, action) =>
           (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action,
         // Not awaited, for the same reason as the error notification in guard().
         inform: (message) => void vscode.window.showInformationMessage(message),
-        markPending: (extId, profileId) => this.post({ type: 'pending', extId, profileId }),
         showCleanupResult: (results) => this.post({ type: 'cleanupResult', results }),
+      },
+      readInventory: async () => {
+        checkedRevision = MatrixPanel.inventoryRevision;
+        publicationLimit = MatrixPanel.publishedRevision;
+        const inventory = await services.inventory.getInventory();
+        if (isCurrent()) return inventory;
+        // Retry once. This scan starts after the latest snapshot arrived, so publishing that
+        // same snapshot cannot exhaust the retry. Another receipt still invalidates it.
+        checkedRevision = MatrixPanel.inventoryRevision;
+        publicationLimit = checkedRevision;
+        const retry = await services.inventory.getInventory();
+        requireCurrent();
+        return retry;
       },
       refresh: () => this.refresh(),
     });
     panel.webview.html = this.html(context);
     panel.onDidDispose(() => (MatrixPanel.current = undefined));
+    panel.onDidChangeViewState(() => {
+      if (panel.visible && this.undelivered.size) {
+        // The inventory preceding the completion may also have been missed while hidden.
+        void this.refresh().catch(() => {
+          this.retrySettlements();
+        });
+      }
+    });
     panel.webview.onDidReceiveMessage((m: MatrixToHost) => {
       // View state is presentation only, so it is kept at once instead of waiting behind a slow
       // refresh: a panel reopened in the meantime must find the latest view.
@@ -85,7 +125,16 @@ export class MatrixPanel {
         MatrixPanel.sessionViewState = m.state;
         return;
       }
-      void this.enqueue(() => this.onMessage(m));
+      const changesState = m.type === 'toggleCell' || m.type === 'applyToAllProfiles' ||
+        m.type === 'installInEveryProfile' || m.type === 'removeFromEveryProfile' || m.type === 'cleanup';
+      void this.enqueue(async () => {
+        try {
+          await this.onMessage(m);
+        } finally {
+          // Includes cancellation, stale requests and errors even if recovery refresh fails.
+          if ('requestId' in m && MatrixPanel.current === this) await this.settle(m.requestId);
+        }
+      }, changesState);
     });
   }
 
@@ -94,13 +143,17 @@ export class MatrixPanel {
    * another one acting on the same (by then stale) `lastInventory`. Every item runs through
    * guard(), so a failure never stalls the queue.
    */
-  private enqueue(work: () => Promise<void>): Promise<void> {
-    const task = this.messageQueue.then(work);
+  private enqueue(work: () => Promise<void>, changesState = false): Promise<void> {
+    const ready = changesState ? Promise.all([this.messageQueue, MatrixPanel.changeQueue]) : this.messageQueue;
+    const task = ready.then(work);
     this.messageQueue = task.catch(() => undefined);
+    if (changesState) MatrixPanel.changeQueue = this.messageQueue;
     return task;
   }
 
   refresh(): Promise<void> {
+    // A change from a closed panel may finish while its replacement is showing stale data.
+    if (MatrixPanel.current !== this) return MatrixPanel.current?.refresh() ?? Promise.resolve();
     // A mutation refresh can race a watcher refresh. Serialize complete snapshots so inventory and
     // workspace composition from different runs can never be mixed, and keep the queue usable when
     // an individual refresh rejects.
@@ -112,16 +165,22 @@ export class MatrixPanel {
   private async performRefresh(): Promise<void> {
     if (!this.services) return; // unsupported mode — nothing to read; see onMessage's guard.
     const snapshot = await this.services.inventory.getInventorySnapshot();
+    // Membership is already known here. Invalidate older reads before awaiting workspace
+    // and command discovery, even if the panel closed while its change was still running.
+    const revision = ++MatrixPanel.inventoryRevision;
+    if (MatrixPanel.current !== this) return;
     const { inventory } = snapshot;
     const workspace = await this.services.workspace.getWorkspaceInventory(snapshot);
     const experimentalApplyToAllProfiles =
       await this.services.experimentalApplyToAllProfiles.availability(inventory);
+    if (MatrixPanel.current !== this) return; // disposed while reading
     const icons: Record<string, string> = {};
     for (const ext of inventory.extensions) {
       if (ext.iconFsPath) {
         icons[ext.id] = this.panel.webview.asWebviewUri(vscode.Uri.file(ext.iconFsPath)).toString();
       }
     }
+    MatrixPanel.publishedRevision = revision;
     this.lastInventory = inventory;
     this.lastWorkspace = workspace;
     this.post({
@@ -131,6 +190,7 @@ export class MatrixPanel {
       icons,
       experimentalApplyToAllProfiles,
     });
+    this.retrySettlements();
   }
 
   /**
@@ -157,7 +217,21 @@ export class MatrixPanel {
   }
 
   private post(message: HostToMatrix): void {
-    void this.panel.webview.postMessage(message);
+    if (MatrixPanel.current === this) void this.panel.webview.postMessage(message);
+  }
+
+  private async settle(requestId: string): Promise<void> {
+    this.undelivered.add(requestId);
+    const message: HostToMatrix = { type: 'changeSettled', requestId };
+    try {
+      if (await this.panel.webview.postMessage(message)) this.undelivered.delete(requestId);
+    } catch {
+      // A retained panel can be unavailable. Retry on refresh or reveal while it lives.
+    }
+  }
+
+  private retrySettlements(): void {
+    for (const id of this.undelivered) void this.settle(id);
   }
 
   private async onMessage(m: MatrixToHost): Promise<void> {
@@ -235,9 +309,7 @@ export class MatrixPanel {
       const message =
         `Apply "${displayName}" to all profiles using an experimental VS Code command?\n\n` +
         'The command is undocumented and may change or stop working in a future VS Code release.';
-      const confirmed = (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
-      if (confirmed) this.post({ type: 'pending', extId, profileId: '*' });
-      return confirmed;
+      return (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
     });
 
     if (result.kind === 'fallback') {
