@@ -1,5 +1,6 @@
 import { dirnameFsPath, fsPathKey, isFsPathContained, joinFsPath, type WatchTarget } from './paths';
 import { asError } from './errors';
+import type { InventorySnapshot } from './inventory';
 import {
   normalizeExtensionId,
   parsePackageMeta,
@@ -56,7 +57,6 @@ export interface WorkspaceCandidateIo {
 }
 
 export interface WorkspaceInventoryIo extends WorkspaceCandidateIo {
-  readFile(p: string): Promise<string | undefined | Error>;
   getDescriptor(): WorkspaceDescriptor | undefined;
   getRuntimeExtensions(): WorkspaceRuntimeExtension[] | Error;
 }
@@ -342,10 +342,10 @@ export function composeWorkspaceInventory(input: ComposeWorkspaceInventoryInput)
       .filter((warning) => warning.kind !== 'duplicateName') // readable data, only changes are blocked
       .flatMap((warning) => warning.affectedProfileIds),
   );
-  // Any unreadable profile manifest can hide an entry applied to all profiles. Because such an entry
+  // An unreadable manifest or skipped entry can hide an install applied to all profiles. Such an entry
   // applies to every profile, membership in even a different readable active profile is uncertain
-  // until all profile manifests that can carry the flag are readable.
-  const profileMembershipReliable = affectedProfiles.size === 0;
+  // until all profile data that can carry the flag is complete.
+  const profileMembershipReliable = affectedProfiles.size === 0 && input.inventory.applicationScopeStateKnown !== false;
   const statuses: WorkspaceExtensionStatus[] = [];
 
   for (const id of allIds) {
@@ -509,7 +509,6 @@ export function workspaceWatchTargets(descriptor: WorkspaceDescriptor): WatchTar
 
 export class WorkspaceInventoryService {
   constructor(
-    private readonly storageJson: string,
     private readonly io: WorkspaceInventoryIo,
     private readonly language = '',
   ) {}
@@ -519,15 +518,12 @@ export class WorkspaceInventoryService {
     return descriptor ? workspaceWatchTargets(descriptor) : [];
   }
 
-  async getWorkspaceInventory(inventory: Inventory): Promise<WorkspaceInventory | undefined> {
+  async getWorkspaceInventory({ inventory, storage }: InventorySnapshot): Promise<WorkspaceInventory | undefined> {
     const descriptor = this.io.getDescriptor();
     if (!descriptor) return undefined;
 
-    const storage = await this.io.readFile(this.storageJson);
     let associations: ParsedWorkspaceProfileAssociations | Error;
-    if (storage === undefined) {
-      associations = new Error('globalStorage/storage.json is missing.');
-    } else if (storage instanceof Error) {
+    if (storage instanceof Error) {
       associations = storage;
     } else {
       try {

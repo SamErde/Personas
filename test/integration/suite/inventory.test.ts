@@ -89,14 +89,6 @@ const io: InventoryIo = {
 };
 
 const workspaceIo: WorkspaceInventoryIo = {
-  readFile: async (p) => {
-    try {
-      return fs.readFileSync(p, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      return error instanceof Error ? error : new Error(String(error));
-    }
-  },
   readCandidateFile: readBoundedWorkspaceFile,
   listEntries: async (p) => {
     try {
@@ -204,7 +196,8 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         'Literal One Read',
         '{ "displayName": "Must not be read" }',
       );
-      const inventory = await new InventoryService(testPaths(), io).getInventory();
+      const snapshot = await new InventoryService(testPaths(), io).getInventorySnapshot();
+      const { inventory } = snapshot;
       assert.ok(inventory.profiles.some((p) => p.isDefault));
       assert.deepStrictEqual(inventory.warnings, []);
       const alphaIndex = inventory.extensions.findIndex((extension) => extension.displayName === 'Alpha Localized');
@@ -236,11 +229,9 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         JSON.stringify({ displayName: localeDisplayName }),
       );
 
-      const workspace = await new WorkspaceInventoryService(
-        testPaths().storageJson,
-        workspaceIo,
-        vscode.env.language,
-      ).getWorkspaceInventory(inventory);
+      const workspace = await new WorkspaceInventoryService(workspaceIo, vscode.env.language)
+        .getWorkspaceInventory(snapshot);
+      assert.strictEqual(inventoryReadCounts.get(testPaths().storageJson), 1);
       assert.ok(workspace, 'workspace inventory missing for disposable folder fixture');
       const candidate = workspace.extensions.find((extension) => extension.id === 'personas-tests.workspace-candidate');
       assert.ok(candidate, 'workspace-local candidate fixture was not discovered');
@@ -266,17 +257,15 @@ export const done: Promise<boolean> = new Promise((resolveDone) => {
         () => vscode.extensions.all.some((extension) => extension.id === 'personas-tests.personas-hello-fixture'),
         'installed fixture did not enter vscode.extensions.all',
       );
-      let inventory = await new InventoryService(testPaths(), io).getInventory();
+      const snapshot = await new InventoryService(testPaths(), io).getInventorySnapshot();
+      let { inventory } = snapshot;
       const installed = inventory.extensions.find((e) => e.id === 'personas-tests.personas-hello-fixture');
       assert.ok(installed, 'fixture not found in inventory after install');
       assert.deepStrictEqual(installed.installedIn, ['default']);
       assert.strictEqual(installed.displayName, 'Localized Personas Hello Fixture');
 
-      const workspace = await new WorkspaceInventoryService(
-        testPaths().storageJson,
-        workspaceIo,
-        vscode.env.language,
-      ).getWorkspaceInventory(inventory);
+      const workspace = await new WorkspaceInventoryService(workspaceIo, vscode.env.language)
+        .getWorkspaceInventory(snapshot);
       const effective = workspace?.extensions.find(
         (extension) => extension.id === 'personas-tests.personas-hello-fixture',
       );

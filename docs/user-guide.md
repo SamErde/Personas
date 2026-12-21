@@ -32,6 +32,8 @@ The matrix shows every extension against every profile. Open it from the VS Code
 
 Each profile is a column and each extension is a row. A checkbox means you can change that cell: check it to install the extension in that profile, or clear it to uninstall. Uninstalling an extension from the last profile that has it asks you to confirm first.
 
+A spinner marks a pending change. You can keep keyboard focus on that checkbox, but you can't toggle it again until the change finishes, fails, or is cancelled. Automatic refreshes can update the displayed installation state without unlocking the pending checkbox. Bulk changes and the experimental apply action temporarily lock all checkboxes in that row.
+
 Cells that can't be changed show a symbol, and each symbol differs in shape as well as color. Select **Legend** for the same list in the matrix.
 
 | Symbol | Meaning |
@@ -50,10 +52,12 @@ Hover over an extension's name, or move keyboard focus to it, to see its publish
 
 For an extension already applied to all profiles, **Change in VS Code…** opens the native flow.
 
-- **Install in every profile** installs the extension separately into each profile. Unlike an extension applied to all profiles, profiles you create later won't get it.
-- **Remove from every profile** uninstalls it from every profile where it's installed directly.
+- **Install in every profile** installs the extension separately in each eligible existing profile where it is missing. It leaves VS Code's **Apply Extension to all Profiles** setting unchanged. New profiles that inherit Default's extensions also inherit this extension if Default has it.
+- **Remove from every profile** uninstalls it from every eligible profile where it's installed directly.
 - **Apply to all profiles (Experimental)…** is available by default for an ordinary local extension in the active profile on the source-inspected/tested VS Code 1.101-1.148 range. After a compatibility warning and confirmation, Personas invokes VS Code's undocumented command and reports success only after re-reading the saved state. The action is unavailable when the state is uncertain, the command is missing, the running VS Code version is outside that range, or the extension is built-in, remote, workspace-local, an extension pack, or part of a dependency/pack relationship.
 - **Use VS Code instead…** (or **Apply to all profiles…** when the experiment is unavailable) opens the Extensions view at the extension so you can use VS Code's native **Apply Extension to all Profiles** option. This guided flow is always retained.
+
+Before each install or uninstall, Personas rechecks the profile and extension. During a bulk change, it checks all remaining confirmed profiles before each step. If any is no longer eligible, the bulk action stops and the matrix refreshes. Changes already made stay in effect.
 
 Turn off `personas.experimentalFeatures.enabled` to remove experimental actions. It is an application setting, so a workspace cannot enable it.
 
@@ -117,12 +121,12 @@ Create, rename, and delete VS Code profiles in VS Code's built-in Profiles edito
 An extension is **orphaned** when it's still on disk but no profile includes it, and it isn't applied to all profiles. Orphans are found per extension, not per version.
 
 - In the matrix, switch to **All** to see orphaned extensions struck through.
-- Select **Review N orphaned…**, or **Review…** in the VS Code Profiles view. This lists every on-disk version folder of each orphaned extension, with its size and last-modified date.
-- Select the folders you want to remove, and Personas moves them to the Trash or Recycle Bin after you confirm.
+- Select **Review N orphaned…**, or **Review…** in the VS Code Profiles view. The list shows each orphaned extension's version folders, their sizes and last-modified dates. It excludes folders VS Code has marked as obsolete.
+- Select the folders you want to remove. After you confirm, Personas checks again and moves only the selected folders it can still verify as orphaned to the Trash or Recycle Bin. A warning lists any folders skipped or left behind.
 
 An older version folder of an extension that some profile still uses is not an orphan, so it isn't listed or removed here. Pruning old versions is planned ([#164](https://github.com/SamErde/Personas/issues/164)).
 
-If any profile's extension list, or VS Code's record of obsolete versions, can't be read, Personas doesn't report orphans at all, rather than risk calling an extension that's in use an orphan.
+Personas stops reporting orphans if the profile registry disappears or becomes unreadable. It does the same if it can't read a profile's extension list or VS Code's record of obsolete versions. If Personas has to skip malformed profile or extension entries, it shows the entries it can read and withholds cleanup and experimental changes.
 
 ## PowerShell Profiles
 
@@ -147,6 +151,7 @@ The PowerShell Profiles view lists the PowerShell profile scripts that exist, gr
 - Personas finds installations without starting PowerShell. It then asks the detected executables for `$PSHOME` and `$PROFILE.CurrentUserAllHosts` in the background, with profiles disabled and a five-second time limit. The view renders the passive results first, so this probe does not delay other views or known profile locations.
 - Successful and failed results are kept for the session. Automatic and file-watcher refreshes reuse them. An explicit **Refresh PowerShell Profiles** retries failures; after a failure, **Run … to resolve** retries only the named installation.
 - `personas.powerShellProfiles.allowRuntimeDiscovery` is on by default and machine-scoped. Turn it off in User settings to prevent both automatic and manual PowerShell probes. On Windows, Personas then uses the redirected Documents values in the registry only when they agree; otherwise it leaves the location unresolved rather than guessing.
+- When you turn runtime discovery back on in Windows, Personas keeps the cached registry path visible while it checks the Current User location in the background. A verified path replaces the fallback. If the check fails, the fallback stays visible. Select **Run … to resolve** to retry that installation or **Refresh PowerShell Profiles** to retry all failed checks, even if you’ve turned discovery off and on again.
 - On Windows, turn off `personas.powerShellProfiles.includeWindowsPowerShell` to leave Windows PowerShell 5.1 and ISE out of discovery, listing, and editing. PowerShell 7 stays available. This setting can differ between workspaces.
 
 **Help.** The **?** in the view's title bar opens a help dialog. Its **Open PowerShell Settings** button shows the PowerShell Profiles settings, and **Profiles on Microsoft Learn** explains profiles and their load order.
@@ -173,6 +178,7 @@ not search PATH or custom installation folders.
 The Git Configuration view answers one question: which Git configuration is in effect here, and where does it come from? It is the first stage of Git personas; saving and applying named identities is [planned](roadmap.md).
 
 - **Current repository.** This is the repository that contains the file in the active editor, or else the first workspace folder. Its name appears in the view's title.
+- **Recovering from a read error.** If Git identifies the repository but can't list its configuration, the visible view watches the repository's shared `config` file and the current worktree's `config.worktree` and `HEAD`. A change refreshes the view and any open **Effective Git Configuration** document. Use **Refresh Git Configuration** if Git couldn't identify the repository or you repaired a file outside those locations.
 - **Identity.** The view shows the configured `user.name` and `user.email` and the file each comes from. Hover over a warning to see which environment variable or role-specific Git config key applies. The email row names roles for which Git formats an override as an empty email or a role-specific setting suppresses email fallback.
 
   The warnings describe ordinary Git commands in VS Code’s environment. A terminal can pass different values. VS Code Source Control enables `git.requireGitUserConfig` by default, which can reject commits that would otherwise use the `EMAIL` fallback.

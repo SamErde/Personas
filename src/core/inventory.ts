@@ -1,6 +1,6 @@
 import { asError } from './errors';
-import { disabledProfileIds, isAgentsWindowProfile } from './inventoryQueries';
-export { directInstallProfileIds, removeFromEveryProfileTargets } from './inventoryQueries';
+import { isAgentsWindowProfile } from './inventoryQueries';
+export { directInstallProfileIds, installInEveryProfileTargets, removeFromEveryProfileTargets } from './inventoryQueries';
 import { pathFor, type Platform, type ResolvedPaths, type WatchTarget } from './paths';
 import {
   type ManifestEntry,
@@ -349,21 +349,6 @@ function isSafeIconRelPath(icon: string): boolean {
   return !icon.split(/[/\\]/).includes('..');
 }
 
-/**
- * Profiles "Install in every profile" should target: non-inheriting (inheriting profiles can't
- * hold a direct install), not disabled by a parse warning, and not already installed.
- * Extensions applied to all profiles are never targeted: they are already active in every
- * profile via VS Code's native flag, so per-profile CLI installs are meaningless.
- */
-export function installInEveryProfileTargets(inventory: Inventory, extId: string): Profile[] {
-  const ext = inventory.extensions.find((e) => e.id === extId);
-  if (!ext || ext.applyToAllProfiles) return [];
-  const disabledIds = disabledProfileIds(inventory);
-  return inventory.profiles.filter(
-    (p) => !p.inheritsDefaultExtensions && !disabledIds.has(p.id) && !ext.installedIn.includes(p.id),
-  );
-}
-
 export interface ProfileExtensionCounts {
   /** From the profile's own manifest. Always 0 for a profile that uses Default's extensions. */
   direct: number;
@@ -412,10 +397,8 @@ export function profileManifestPath(paths: ResolvedPaths, profile: Profile): str
 export interface InventoryIo {
   /**
    * undefined when the file does not exist; an Error when it exists but could not be read
-   * (e.g. EPERM/EACCES on a locked file) — the two are not interchangeable: "missing" degrades
-   * into the usual empty/absent handling, while "unreadable" must not be silently treated as
-   * missing, since that would misclassify extensions belonging to the unreadable file as
-   * orphans (see getInventory's orphanKnowledgeUnreliable wiring).
+   * (e.g. EPERM/EACCES on a locked file). Missing manifests and .obsolete can be empty.
+   * The registry is required, so missing and unreadable both suppress orphan reporting.
    */
   readFile(p: string): Promise<string | undefined | Error>;
   /** [] when the folder does not exist; an Error when it exists but could not be listed —
@@ -424,6 +407,12 @@ export interface InventoryIo {
   /** displayName/icon/description/publisher/categories from <folder>/package.json; undefined when the file
    *  does not exist, an Error when it exists but could not be read or parsed. */
   readPackageMeta(extFolderPath: string): Promise<PackageMeta | undefined | Error>;
+}
+
+/** Host only. Keep registry text out of the inventory sent to webviews. */
+export interface InventorySnapshot {
+  inventory: Inventory;
+  storage: string | Error;
 }
 
 export class InventoryService {
@@ -446,39 +435,61 @@ export class InventoryService {
   }
 
   async getInventory(): Promise<Inventory> {
+    return (await this.getInventorySnapshot()).inventory;
+  }
+
+  /** Both profile membership and workspace associations use this refresh's registry read. */
+  async getInventorySnapshot(): Promise<InventorySnapshot> {
     const { join } = pathFor(this.paths.platform);
+
+    // Keep usable entries, but a skipped entry can hide a reference or an application-scoped install.
+    const partialLists: ParseWarning[] = [];
+    const noteSkippedEntries = (file: string) => {
+      partialLists.push({
+        file,
+        message: 'Skipped malformed entries. Orphan cleanup and experimental changes are unavailable.',
+        affectedProfileIds: [],
+      });
+    };
 
     let rawProfiles: RawProfile[] = [];
     let registryError: Error | undefined;
-    const storageText = await this.io.readFile(this.paths.storageJson);
-    if (storageText instanceof Error) {
-      registryError = storageText;
-    } else if (storageText !== undefined) {
+    const storage = (await this.io.readFile(this.paths.storageJson)) ?? new Error('globalStorage/storage.json is missing.');
+    if (storage instanceof Error) {
+      registryError = storage;
+    } else {
       try {
-        rawProfiles = parseProfileRegistry(storageText);
+        rawProfiles = parseProfileRegistry(storage, () => {
+          noteSkippedEntries('globalStorage/storage.json');
+        });
       } catch (e) {
         registryError = asError(e);
       }
     }
 
-    const readManifest = async (p: string): Promise<ManifestEntry[] | Error> => {
+    const readManifest = async (p: string, label: string): Promise<ManifestEntry[] | Error> => {
       const text = await this.io.readFile(p);
       if (text === undefined) return [];
       if (text instanceof Error) return text;
       try {
-        return parseExtensionsManifest(text);
+        return parseExtensionsManifest(text, () => {
+          noteSkippedEntries(label);
+        });
       } catch (e) {
         return asError(e);
       }
     };
 
-    const defaultManifest = await readManifest(this.paths.globalExtensionsJson);
+    const defaultManifest = await readManifest(this.paths.globalExtensionsJson, 'extensions.json (default profile)');
     const profileManifests = new Map<string, ManifestEntry[] | Error>();
     for (const p of rawProfiles) {
       if (p.inheritsDefaultExtensions) continue;
       profileManifests.set(
         p.location,
-        await readManifest(join(this.paths.profilesDir, p.location, 'extensions.json')),
+        await readManifest(
+          join(this.paths.profilesDir, p.location, 'extensions.json'),
+          `profiles/${p.location}/extensions.json`,
+        ),
       );
     }
 
@@ -584,9 +595,10 @@ export class InventoryService {
       // .obsolete we cannot tell stale folders from orphans; without a listing there is no
       // disk view at all. Suppress rather than guess.
       orphanKnowledgeUnreliable:
-        obsoleteError !== undefined || registryError !== undefined || listed instanceof Error,
+        obsoleteError !== undefined || registryError !== undefined || listed instanceof Error || partialLists.length > 0,
     });
-    inventory.warnings.push(...packageMetaWarnings);
+    if (partialLists.length > 0) inventory.applicationScopeStateKnown = false;
+    inventory.warnings.push(...partialLists, ...packageMetaWarnings);
     if (listed instanceof Error) {
       inventory.warnings.push({ file: 'extensions/', message: listed.message, affectedProfileIds: [] });
     }
@@ -606,6 +618,6 @@ export class InventoryService {
         kind: 'profileRegistry',
       });
     }
-    return inventory;
+    return { inventory, storage };
   }
 }

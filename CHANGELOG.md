@@ -2,6 +2,19 @@
 
 All notable changes to the Personas extension are documented in this file.
 
+## [1.8.1](https://github.com/SamErde/Personas/compare/v1.8.0...v1.8.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* keep Git Configuration watching the current repository after read failures ([#228](https://github.com/SamErde/Personas/issues/228)) ([832caf0](https://github.com/SamErde/Personas/commit/832caf0e6d035f8da7840bb8efb454f24d650faa)), closes [#226](https://github.com/SamErde/Personas/issues/226)
+* keep named PowerShell retries available with registry fallback ([#234](https://github.com/SamErde/Personas/issues/234)) ([219c65d](https://github.com/SamErde/Personas/commit/219c65d7a497051516b368016bc65dd0905b0455)), closes [#231](https://github.com/SamErde/Personas/issues/231)
+* recheck Matrix eligibility and keep changes pending through refreshes ([#224](https://github.com/SamErde/Personas/issues/224)) ([60c3da7](https://github.com/SamErde/Personas/commit/60c3da73b7bc22d7bcfec5f17ca148ee09a7c10c)), closes [#221](https://github.com/SamErde/Personas/issues/221)
+* recheck orphan folders after confirmation and share registry reads ([#222](https://github.com/SamErde/Personas/issues/222)) ([96c8a30](https://github.com/SamErde/Personas/commit/96c8a30911e07f9eba23bed247f584429463287f)), closes [#220](https://github.com/SamErde/Personas/issues/220)
+* recheck profiles inheriting Default after removal confirmation ([#232](https://github.com/SamErde/Personas/issues/232)) ([b0c35c2](https://github.com/SamErde/Personas/commit/b0c35c2be8f2ba61c22714c74e1aacc3ff9f1c3e)), closes [#229](https://github.com/SamErde/Personas/issues/229)
+* verify cached PowerShell paths when runtime discovery is enabled ([#227](https://github.com/SamErde/Personas/issues/227)) ([b163721](https://github.com/SamErde/Personas/commit/b163721a800b2382860552c5e286879230fdc13a)), closes [#225](https://github.com/SamErde/Personas/issues/225)
+* watch the shared Git config in linked worktrees ([#233](https://github.com/SamErde/Personas/issues/233)) ([3c7de31](https://github.com/SamErde/Personas/commit/3c7de3134d1c1ac6f45aa5b64d1263c3e4eb1488)), closes [#230](https://github.com/SamErde/Personas/issues/230)
+
 ## [1.8.0](https://github.com/SamErde/Personas/compare/v1.7.0...v1.8.0) (2026-12-11)
 
 

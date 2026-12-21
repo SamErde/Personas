@@ -1,4 +1,5 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as files from '../../src/powershell/files';
 import { PowerShellService } from '../../src/powershell/service';
 import type { EditionInfo, Installation } from '../../src/powershell/profiles';
 
@@ -186,6 +187,277 @@ it('drops a cached probe result once its home no longer holds PowerShell and off
   await service.refresh(runtimeAllowed);
   expect(probe).toHaveBeenCalledTimes(4);
   expect(row(service,'Console','All Users')?.path).toBe('/tool-3/Microsoft.PowerShell_profile.ps1');
+});
+
+describe('cached Windows registry fallback', () => {
+  const home = 'C:\\PowerShell\\7';
+  const known = installation('pwsh', `${home}\\pwsh.exe`, home);
+  const fallback = 'D:\\Documents\\PowerShell';
+  const verified = {home, userDirectory:'E:\\Redirected\\PowerShell'};
+
+  beforeEach(() => {
+    vi.spyOn(files, 'inspectProfile').mockImplementation(async location => ({
+      ...location, state:location.path ? 'missing' : 'unresolved',
+    }));
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function windows(probe = vi.fn(), installations = [known]) {
+    const readDocuments = vi.fn().mockResolvedValue('D:\\Documents');
+    const discover = vi.fn().mockResolvedValue([pwsh(installations)]);
+    const service = new PowerShellService(discover, probe, 'win32', undefined, readDocuments);
+    return {service, discover, readDocuments};
+  }
+
+  it('shows the fallback while verifying a known home, then rejects actions for the replaced path', async () => {
+    const result = new Deferred<typeof verified>();
+    const probe = vi.fn().mockReturnValue(result.promise);
+    const {service, readDocuments} = windows(probe);
+    const disabled = await (await service.refresh()).settled;
+    expect(disabled?.editions[0]?.userDirectory).toBe(fallback);
+    expect(await (await service.refresh()).settled).toBeUndefined();
+
+    const enabled = await service.refresh(runtimeAllowed);
+    const initial = enabled.initial.rows[0];
+    if (!initial) throw new Error('Expected a Windows profile row');
+    expect(initial.path).toBe(`${fallback}\\profile.ps1`);
+    expect(initial.id).toBe(disabled?.rows[0]?.id);
+    expect(probe).not.toHaveBeenCalled();
+    expect(enabled.initial.editions[0]?.resolving).toBe(true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    expect(service.snapshot).toBe(enabled.initial);
+    result.resolve(verified);
+    const settled = await enabled.settled;
+    expect(settled?.rows[0]?.path).toBe(`${verified.userDirectory}\\profile.ps1`);
+    expect(enabled.initial.editions[0]?.userDirectory).toBe(fallback);
+    expect(service.row(initial.id)).toBeUndefined();
+    const cached = await service.refresh(runtimeAllowed);
+    expect(cached.initial.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(await cached.settled).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(readDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps failed verification cached across watcher and settings refreshes until manual retry', async () => {
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue(verified);
+    const {service} = windows(probe);
+    await (await service.refresh()).settled;
+    const failed = await (await service.refresh(runtimeAllowed)).settled;
+    expect(failed?.editions[0]?.userDirectory).toBe(fallback);
+    for (const allowRuntimeDiscovery of [true, false, true]) {
+      const cached = await service.refresh({...runtimeAllowed, allowRuntimeDiscovery});
+      expect(cached.initial.editions[0]?.userDirectory).toBe(fallback);
+      expect(cached.initial.editions[0]?.resolving).toBeFalsy();
+      expect(await cached.settled).toBeUndefined();
+    }
+    expect(probe).toHaveBeenCalledTimes(1);
+    const retried = await (await service.refresh(runtimeAllowed, true)).settled;
+    expect(retried?.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('retries all remaining failures on Refresh (named retry first: %s)', async namedFirst => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified);
+    if (namedFirst) {
+      await service.resolve(known.id, runtimeAllowed);
+      await (await service.refresh({...runtimeAllowed, allowRuntimeDiscovery:false}, true)).settled;
+      expect(probe).toHaveBeenCalledTimes(3);
+    }
+    await (await service.refresh(runtimeAllowed, true)).settled;
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh', 'other', 'pwsh', 'other']);
+    expect(service.snapshot.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(service.snapshot.editions[0]?.failedProbeIds).toEqual(['other']);
+  });
+
+  it('carries explicit retries across a watcher before deferred settlement', async () => {
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue(verified);
+    const {service} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const explicit = await service.refresh(runtimeAllowed, true);
+    const watcher = await service.refresh(runtimeAllowed);
+    await Promise.all([explicit.settled, watcher.settled]);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(service.snapshot.editions[0]?.userDirectory).toBe(verified.userDirectory);
+  });
+
+  it.each(['watcher', 'opt-out', 'removed'])('handles queued explicit retries after %s', async change => {
+    const installations = ['first', 'second', 'third'].map(id =>
+      installation(id, `C:\\${id}\\pwsh.exe`, `C:\\${id}`));
+    const held = new Deferred<typeof verified>();
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe, installations);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockClear().mockReturnValueOnce(held.promise).mockReturnValueOnce(held.promise);
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    if (change === 'removed') discover.mockResolvedValueOnce([pwsh(installations.slice(0, 2))]);
+    if (change === 'opt-out') service.setRuntimeDiscoveryAllowed(false);
+    const watcher = await service.refresh(runtimeAllowed);
+    held.reject(new Error('still blocked'));
+    await Promise.all([explicit.settled, watcher.settled]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(
+      change === 'watcher' ? ['first', 'second', 'third'] : ['first', 'second'],
+    );
+  });
+
+  it.each([true, false])('keeps only eligible explicit retries across Windows PowerShell toggles (included: %s)', async included => {
+    const editions: EditionInfo[] = [pwsh([known]), {
+      edition:'Windows PowerShell', installations:[installation('windows', 'C:\\Windows\\powershell.exe', 'C:\\Windows')],
+    }];
+    const pending = new Deferred<EditionInfo[]>();
+    const discover = vi.fn().mockResolvedValue(editions);
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const service = new PowerShellService(discover, probe, 'win32', undefined, async () => 'D:\\Documents');
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockClear();
+    discover.mockReturnValueOnce(pending.promise);
+    const explicit = service.refresh({...runtimeAllowed, includeWindowsPowerShell:included}, true);
+    service.setWindowsPowerShellIncluded(false);
+    const watcher = await service.refresh(runtimeAllowed);
+    pending.resolve(included ? editions : editions.slice(0, 1));
+    await Promise.all([(await explicit).settled, watcher.settled]);
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh']);
+  });
+
+  it('ignores stale discovery results when pruning retries after a settings change', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const pending = new Deferred<EditionInfo[]>();
+    discover.mockReturnValueOnce(pending.promise);
+    const explicit = service.refresh(runtimeAllowed, true);
+    service.setWindowsPowerShellIncluded(false);
+    pending.resolve([]);
+    await (await explicit).settled;
+    await (await service.refresh({...runtimeAllowed, includeWindowsPowerShell:false})).settled;
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not revive an explicit retry after discovery failed', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    discover.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(service.refresh(runtimeAllowed, true)).rejects.toThrow('unavailable');
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('joins a pending explicit retry when a watcher sees a complete edition', async () => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const result = new Deferred<typeof verified>();
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified).mockReturnValueOnce(result.promise);
+    await service.resolve(known.id, runtimeAllowed);
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(4));
+    const watcher = await service.refresh(runtimeAllowed);
+    expect(watcher.initial.editions[0]?.resolving).toBe(true);
+    result.resolve({home:other.home!, userDirectory:'D:\\Other'});
+    expect(await explicit.settled).toBeUndefined();
+    const settled = await watcher.settled;
+    expect(settled?.editions[0]?.reason).toContain('disagree');
+    expect(settled?.editions[0]?.userDirectory).toBeUndefined();
+    expect(service.row(watcher.initial.rows[0]!.id)).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(4);
+  });
+
+  it('withholds a conflicting Current User path when a retry finishes during cache validation', async () => {
+    const result = new Deferred<typeof verified>();
+    const validation = new Deferred<boolean>();
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked'))
+      .mockResolvedValueOnce({home:'C:\\Other', userDirectory:'D:\\Other'})
+      .mockReturnValueOnce(result.promise);
+    const holds = vi.fn().mockResolvedValue(true);
+    const service = serviceFor([pwsh([known, installation('shim', 'C:\\shim.exe')])], probe, 'win32', holds);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(3));
+    holds.mockClear().mockReturnValueOnce(validation.promise);
+    const watcher = service.refresh(runtimeAllowed);
+    await vi.waitFor(() => expect(holds).toHaveBeenCalledTimes(1));
+    result.resolve(verified);
+    await explicit.settled;
+    validation.resolve(true);
+
+    const latest = await watcher;
+    expect(latest.initial.editions[0]?.reason).toContain('disagree');
+    expect(latest.initial.rows[0]?.path).toBeUndefined();
+    expect(service.row(explicit.initial.rows[0]!.id)).toBeUndefined();
+    await latest.settled;
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
+  it('updates a retried home without clearing an existing Current User disagreement', async () => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const shim = installation('shim', 'C:\\shim.exe');
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other, shim]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified)
+      .mockResolvedValueOnce({home:other.home, userDirectory:'D:\\Other'})
+      .mockResolvedValueOnce({home:'C:\\Third', userDirectory:verified.userDirectory});
+    await service.resolve(known.id, runtimeAllowed);
+    await service.resolve(other.id, runtimeAllowed);
+    const refresh = await service.refresh(runtimeAllowed, true);
+    expect(refresh.initial.editions[0]?.reason).toContain('disagree');
+    const settled = await refresh.settled;
+    expect(settled?.editions[0]?.userDirectory).toBeUndefined();
+    expect(settled?.editions[0]?.reason).toContain('disagree');
+    expect(settled?.editions[0]?.installations.find(item => item.id === shim.id)?.home).toBe('C:\\Third');
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh', 'other', 'shim', 'pwsh', 'other', 'shim']);
+  });
+
+  it('tries a newly discovered installation without retrying cached failures', async () => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue({...verified, home:other.home});
+    const {service, discover} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    discover.mockResolvedValue([pwsh([known, other])]);
+    const settled = await (await service.refresh(runtimeAllowed)).settled;
+    expect(settled?.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenLastCalledWith(other, 'PowerShell 7');
+  });
+
+  it('uses a probe finishing during the latest refresh without starting a second one', async () => {
+    const result = new Deferred<typeof verified>();
+    const probe = vi.fn().mockReturnValue(result.promise);
+    const {service, discover} = windows(probe);
+    await (await service.refresh()).settled;
+    const earlier = await service.refresh(runtimeAllowed);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    const discovery = new Deferred<EditionInfo[]>();
+    discover.mockReturnValueOnce(discovery.promise);
+    const latest = service.refresh(runtimeAllowed);
+    discovery.resolve([pwsh([known])]);
+    result.resolve(verified);
+    await (await latest).settled;
+    expect(await earlier.settled).toBeUndefined();
+    expect(service.snapshot.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves conflicting verified paths unresolved even with a cached fallback', async () => {
+    const probe = vi.fn().mockResolvedValueOnce(verified)
+      .mockResolvedValueOnce({home:'C:\\Other', userDirectory:fallback});
+    const {service} = windows(probe, [known, installation('shim', 'C:\\shim.exe')]);
+    await (await service.refresh()).settled;
+    const enabled = await service.refresh(runtimeAllowed);
+    expect(enabled.initial.editions[0]?.userDirectory).toBe(fallback);
+    const settled = await enabled.settled;
+    expect(settled?.editions[0]?.reason).toContain('disagree');
+    expect(settled?.editions[0]?.userDirectory).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
 });
 
 it('enforces passive discovery, negative cache, and fallback boundaries', async () => {

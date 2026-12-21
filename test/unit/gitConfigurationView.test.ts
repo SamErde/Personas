@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as path from 'node:path';
-import type { GitConfigResult, GitConfigSnapshot, GitRepository } from '../../src/git/configService';
+import { GitConfigService, type GitConfigResult, type GitConfigSnapshot, type GitRepository } from '../../src/git/configService';
 import { GitConfigurationView, type GitNode } from '../../src/panel/gitConfigurationView';
+
+vi.mock('node:fs/promises', () => ({ access: async () => undefined }));
 
 /** The parts of VS Code the view touches. The tests drive its events and read what the view set. */
 const mock = vi.hoisted(() => ({
@@ -13,6 +15,7 @@ const mock = vi.hoisted(() => ({
   otherTabOpen: false,
   workspaceFolders: [] as string[],
   tree: { visible: true, message: undefined as string | undefined, description: undefined as string | undefined },
+  treeChanged: vi.fn(),
   visibility: (() => undefined) as () => void,
   editorChanged: (() => undefined) as () => void,
   tabsChanged: (() => undefined) as () => void,
@@ -23,7 +26,7 @@ vi.mock('vscode', () => {
   const uri = (fsPath: string, scheme = 'file') => ({ scheme, fsPath });
   class EventEmitter {
     event = () => ({ dispose: () => undefined });
-    fire(): void {}
+    fire = mock.treeChanged;
     dispose(): void {}
   }
   class TreeItem {
@@ -113,7 +116,9 @@ afterEach(() => {
 });
 
 const at = (...parts: string[]) => path.resolve('/', ...parts);
-const work: GitRepository = { name: 'work', root: at('code', 'work'), gitDir: at('code', 'work', '.git') };
+const work: GitRepository = {
+  name: 'work', root: at('code', 'work'), gitDir: at('code', 'work', '.git'), configPath: at('code', 'work', '.git', 'config'),
+};
 const globalFile = at('home', '.gitconfig');
 
 function snapshot(repository: GitRepository | null = work): GitConfigSnapshot {
@@ -135,7 +140,7 @@ function snapshot(repository: GitRepository | null = work): GitConfigSnapshot {
           { condition: 'onbranch:main', writtenPath: '~/gone.inc', path: at('home', 'gone.inc'), status: 'missing', includes: [] },
         ],
       },
-      ...(repository ? [{ scope: 'local', path: path.join(repository.gitDir, 'config'), includes: [] }] : []),
+      ...(repository ? [{ scope: 'local', path: repository.configPath, includes: [] }] : []),
     ],
     entries: [{ key: 'user.name', value: 'Base', scope: 'global', origin: `file:${globalFile}`, file: globalFile }],
   };
@@ -294,6 +299,7 @@ it('says so when Git is missing, and when the window is remote', async () => {
   await missing.view.refresh();
   expect(mock.tree.message).toBe('Git was not found. Install Git or set the git.path setting, then refresh.');
   expect(rows(missing.view)).toEqual([]);
+  expect(mock.watchers).toHaveLength(0);
 
   mock.remoteName = 'wsl';
   const remote = setup();
@@ -390,6 +396,109 @@ it('keeps watching after a failed read, so correcting the file is seen', async (
   expect(mock.tree.message).toBeUndefined();
 });
 
+it.each([
+  ['nonzero exit', 'Git configuration could not be read: bad config'],
+  ['exception', 'Git configuration could not be read: timed out'],
+  ['ENOENT', 'Git was not found. Install Git or set the git.path setting, then refresh.'],
+])('follows a repository switch and repairs the tree and document after a listing failure (%s)', async (failure, message) => {
+  vi.useFakeTimers();
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '');
+  vi.stubEnv('XDG_CONFIG_HOME', '');
+  const alpha = at('code', 'Alpha');
+  const beta = at('code', 'Beta');
+  const betaDir = at('metadata', 'worktrees', 'Beta');
+  const betaConfig = at('metadata', 'config');
+  const home = at('home');
+  let broken = true;
+  const service = new GitConfigService({
+    gitPath: async () => 'git',
+    env: { HOME: home },
+    run: async (_git, args, options) => {
+      const root = options?.cwd;
+      if (!root) throw new Error('expected a Git working directory');
+      const gitDir = root === beta ? betaDir : path.join(root, '.git');
+      const config = root === beta ? betaConfig : path.join(gitDir, 'config');
+      if (args[0] === 'rev-parse') return { code: 0, stdout: `${gitDir}\n${root}\n${config}\n\n`, stderr: '' };
+      if (args.join(' ') !== 'config --list --show-origin --show-scope -z') throw new Error('unexpected Git command');
+      if (root === beta && broken) {
+        if (failure === 'ENOENT') throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        if (failure === 'exception') throw new Error('timed out');
+        return { code: 1, stdout: 'local\0file:partial\0user.name\nPrivate\0', stderr: 'bad config\n' };
+      }
+      const stdout = `local\0file:${config}\0user.name\n${path.basename(root)}\0`;
+      return { code: 0, stdout, stderr: '' };
+    },
+  });
+  const inspect = vi.spyOn(service, 'inspect');
+  mock.activeFile = path.join(alpha, 'a.ts');
+  const documents: string[] = [];
+  const view = new GitConfigurationView(service, { home, onRefreshed: () => documents.push(view.effectiveText()) });
+  views.push(view);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mock.tree.description).toBe('Alpha');
+
+  mock.activeFile = path.join(beta, 'b.ts');
+  mock.editorChanged();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(mock.tree.message).toBe(message);
+  expect(mock.tree.description).toBeUndefined();
+  expect(rows(view)).toEqual([]);
+  expect(documents.at(-1)).toBe(`# ${message}\n`);
+  inspect.mockClear();
+  change(path.join(alpha, '.git', 'config'));
+  change(path.join(betaDir, 'unrelated'));
+  change(path.join(betaDir, 'config'));
+  await vi.advanceTimersByTimeAsync(350);
+  expect.soft(inspect).not.toHaveBeenCalled();
+
+  inspect.mockClear();
+  mock.treeChanged.mockClear();
+  broken = false;
+  change(betaConfig);
+  await vi.advanceTimersByTimeAsync(350);
+  expect(inspect).toHaveBeenCalledExactlyOnceWith([beta]);
+  expect(mock.treeChanged).toHaveBeenCalledTimes(1);
+  expect(mock.tree.message).toBeUndefined();
+  expect(mock.tree.description).toBe('Beta');
+  expect(rows(view)[0]).toEqual(['user.name', `Beta · local, ${betaConfig}`, false]);
+  expect(documents.at(-1)).toContain(`# Repository: ${beta}`);
+  expect(documents.at(-1)).toContain('user.name\n    Beta');
+});
+
+it('watches known paths on an initial failure and releases them on hide and disposal', async () => {
+  vi.useFakeTimers();
+  const { service, view } = setup({ kind: 'error', message: 'bad config', repository: work });
+  await vi.advanceTimersByTimeAsync(0);
+  for (const file of [path.join(work.gitDir, 'HEAD'), path.join(work.gitDir, 'config.worktree'), globalFile]) {
+    service.inspect.mockClear();
+    change(file);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(service.inspect).toHaveBeenCalledTimes(1);
+  }
+  mock.tree.visible = false;
+  mock.visibility();
+  expect(mock.watchers.every(watcher => watcher.disposed)).toBe(true);
+  mock.tree.visible = true;
+  mock.visibility();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mock.watchers.some(watcher => !watcher.disposed && watcher.base === work.gitDir)).toBe(true);
+  view.dispose();
+  expect(mock.watchers.every(watcher => watcher.disposed)).toBe(true);
+});
+
+it('keeps previously listed includes across repeated failures in the same repository', async () => {
+  const { service, view } = setup();
+  await view.refresh();
+  service.result = { kind: 'error', message: 'bad include', repository: work };
+  await view.refresh();
+  await view.refresh();
+  vi.useFakeTimers();
+  service.inspect.mockClear();
+  change(at('home', 'work.inc'));
+  await vi.advanceTimersByTimeAsync(350);
+  expect(service.inspect).toHaveBeenCalledTimes(1);
+});
+
 it('keeps a change that arrives while a read is under way', async () => {
   const { service, view } = setup();
   await view.refresh();
@@ -445,7 +554,9 @@ it('refreshes when the active editor moves to another repository, not when it mo
   expect(service.inspect).not.toHaveBeenCalled();
 
   mock.activeFile = at('code', 'oss', 'c.ts');
-  service.current = { name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git') };
+  service.current = {
+    name: 'oss', root: at('code', 'oss'), gitDir: at('code', 'oss', '.git'), configPath: at('code', 'oss', '.git', 'config'),
+  };
   mock.editorChanged();
   await vi.advanceTimersByTimeAsync(350);
   expect(service.inspect).toHaveBeenCalledTimes(1);

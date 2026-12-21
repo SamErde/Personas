@@ -18,6 +18,7 @@ const inventory: Inventory = {
     },
   ],
   warnings: [],
+  applicationScopeStateKnown: true,
 };
 
 describe('buildOrphanInfos', () => {
@@ -34,20 +35,39 @@ describe('buildOrphanInfos', () => {
 });
 
 describe('CleanupService', () => {
+  it('skips missing folders and mismatched IDs even when another version is orphaned', async () => {
+    const trashed: string[] = [];
+    const svc = new CleanupService(async (p) => { trashed.push(p); }, async () => inventory);
+    const results = await svc.deleteFolders([
+      { extensionId: 'pub.orphan', folderName: 'pub.orphan-3.0.0' },
+      { extensionId: 'pub.kept', folderName: 'pub.orphan-1.0.0' },
+    ]);
+    expect(trashed).toEqual([]);
+    expect(results).toMatchObject([{ ok: false }, { ok: false }]);
+  });
+
+  it('moves nothing if the fresh inventory read rejects', async () => {
+    const trashed: string[] = [];
+    const svc = new CleanupService(async (p) => { trashed.push(p); }, async () => { throw new Error('read failed'); });
+    await expect(svc.deleteFolders([{ extensionId: 'pub.orphan', folderName: 'pub.orphan-1.0.0' }]))
+      .rejects.toThrow('read failed');
+    expect(trashed).toEqual([]);
+  });
+
   it('trashes each folder and reports per-item results, continuing past failures', async () => {
     const trashed: string[] = [];
     const svc = new CleanupService(async (p) => {
       if (p.includes('2.0.0')) throw new Error('locked');
       trashed.push(p);
-    });
+    }, async () => inventory);
     const results = await svc.deleteFolders([
-      { folderName: 'pub.orphan-1.0.0', fsPath: '/x/pub.orphan-1.0.0' },
-      { folderName: 'pub.orphan-2.0.0', fsPath: '/x/pub.orphan-2.0.0' },
+      { extensionId: 'pub.orphan', folderName: 'pub.orphan-2.0.0' },
+      { extensionId: 'pub.orphan', folderName: 'pub.orphan-1.0.0' },
     ]);
     expect(trashed).toEqual(['/x/pub.orphan-1.0.0']);
     expect(results).toEqual([
-      { folderName: 'pub.orphan-1.0.0', ok: true },
       { folderName: 'pub.orphan-2.0.0', ok: false, error: 'locked' },
+      { folderName: 'pub.orphan-1.0.0', ok: true },
     ]);
   });
 });

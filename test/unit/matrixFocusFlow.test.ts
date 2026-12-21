@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Drives the real Extension Matrix webview (main.ts) through host messages and checks where
 // keyboard focus lands after each table rebuild.
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Inventory } from '../../src/core/types';
 import type { MatrixToHost } from '../../src/protocol';
 import { checkbox, inv, loadMatrixWebview, nameOf, sendToMatrix as send, withInherited } from './matrixDom';
@@ -41,29 +41,102 @@ beforeEach(() => {
   posted.length = 0;
 });
 
+function requestIds(): string[] {
+  return posted.flatMap((m) => 'requestId' in m ? [m.requestId] : []);
+}
+
+afterEach(() => {
+  for (const requestId of requestIds()) send({ type: 'changeSettled', requestId });
+});
+
 describe('focus through a toggle', () => {
+  it('blocks a duplicate click across a watcher refresh during install', () => {
+    checkbox('Beta', 'Default').focus();
+    checkbox('Beta', 'Default').click();
+    sendInventory(inv);
+    const pending = checkbox('Beta', 'Default');
+    pending.click();
+    expect(posted.filter((m) => m.type === 'toggleCell')).toHaveLength(1);
+    expect(document.activeElement).toBe(pending);
+    expect(pending.getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('stays on the toggled cell while the change is pending and after it completes', () => {
     const box = checkbox('Beta', 'Default');
     box.focus();
     box.click();
 
-    expect(posted).toContainEqual({ type: 'toggleCell', extId: 'pub.b', profileId: 'default', install: true });
+    const requestId = requestIds()[0]!;
+    expect(posted).toContainEqual({ type: 'toggleCell', extId: 'pub.b', profileId: 'default', install: true, requestId });
     const pending = checkbox('Beta', 'Default');
     expect(pending).not.toBe(box); // the table was rebuilt
     expect(document.activeElement).toBe(pending);
     expect(pending.getAttribute('aria-disabled')).toBe('true');
 
-    send({ type: 'pending', extId: 'pub.b', profileId: 'default' });
-    expect(document.activeElement).toBe(checkbox('Beta', 'Default'));
-
     sendInventory({
       ...inv,
       extensions: inv.extensions.map((e) => (e.id === 'pub.b' ? { ...e, installedIn: ['default', 'aaa'] } : e)),
     });
+    expect(document.activeElement).toBe(checkbox('Beta', 'Default'));
+    expect(checkbox('Beta', 'Default').getAttribute('aria-disabled')).toBe('true');
+    send({ type: 'changeSettled', requestId });
     const done = checkbox('Beta', 'Default');
     expect(document.activeElement).toBe(done);
     expect(done.checked).toBe(true);
     expect(done.hasAttribute('aria-disabled')).toBe(false);
+  });
+});
+
+describe('independent pending requests', () => {
+  it('keeps a queued change on the same row locked through refresh and another completion', () => {
+    checkbox('Beta', 'Default').click();
+    checkbox('Beta', 'Work').focus();
+    checkbox('Beta', 'Work').click();
+    const [first, second] = requestIds();
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(first).not.toBe(second);
+
+    sendInventory(inv);
+    send({ type: 'changeSettled', requestId: first! });
+    expect(checkbox('Beta', 'Default').hasAttribute('aria-disabled')).toBe(false);
+    expect(checkbox('Beta', 'Work').getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(checkbox('Beta', 'Work'));
+    checkbox('Beta', 'Default').click(); // reuse this control before a replay of its first completion
+    send({ type: 'changeSettled', requestId: first! });
+    send({ type: 'changeSettled', requestId: second! });
+    expect(checkbox('Beta', 'Default').getAttribute('aria-disabled')).toBe('true');
+    expect(checkbox('Beta', 'Work').hasAttribute('aria-disabled')).toBe(false);
+  });
+
+  it.each(['install-in-every-profile', 'remove-from-every-profile'])('locks the row during %s, leaving other rows independent', (action) => {
+    sendInventory(withInherited);
+    checkbox('Gamma', 'Work').click();
+    nameOf('Beta').focus();
+    const button = () => card().querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+    button().focus();
+    button().click();
+    const [other, bulk] = requestIds();
+    sendInventory(withInherited);
+    send({ type: 'changeSettled', requestId: other! });
+    expect(document.activeElement).toBe(card());
+    expect(button().disabled).toBe(true);
+    expect(checkbox('Gamma', 'Work').hasAttribute('aria-disabled')).toBe(false);
+    expect(checkbox('Beta', 'Work').getAttribute('aria-disabled')).toBe('true');
+    checkbox('Beta', 'Default').click();
+    button().click();
+    expect(requestIds()).toHaveLength(2);
+    send({ type: 'orphans', orphans: [] });
+    send({ type: 'cleanupResult', results: [{ folderName: 'pub.old-1.0.0', ok: false, error: 'skipped' }] });
+    sendInventory(withInherited);
+    expect(checkbox('Beta', 'Work').getAttribute('aria-disabled')).toBe('true');
+    send({ type: 'changeSettled', requestId: bulk! });
+    expect(checkbox('Beta', 'Work').hasAttribute('aria-disabled')).toBe(false);
+    const warning = document.querySelector<HTMLElement>('.content .warning')!;
+    expect(warning.textContent).toContain('pub.old-1.0.0 (skipped)');
+    warning.querySelector('button')!.click();
+    nameOf('Beta').focus();
+    expect(button().disabled).toBe(false);
   });
 });
 
@@ -122,6 +195,7 @@ describe('focus when the focused row is removed', () => {
 
 describe('focus outside the matrix', () => {
   it('is never taken by a rebuild', () => {
+    checkbox('Beta', 'Default').click();
     const input = filterInput();
     input.focus();
     input.value = 'Be';
@@ -129,7 +203,7 @@ describe('focus outside the matrix', () => {
     expect(document.activeElement).toBe(input);
 
     sendInventory(withInherited);
-    send({ type: 'pending', extId: 'pub.b', profileId: 'default' });
+    send({ type: 'changeSettled', requestId: requestIds()[0]! });
 
     expect(document.activeElement).toBe(input);
   });
@@ -197,7 +271,7 @@ describe('focus on a hidden hover card', () => {
     sendInventory(withInherited);
     focusCardAction('Beta');
     card().querySelector<HTMLElement>('[data-action="install-in-every-profile"]')!.focus();
-    send({ type: 'pending', extId: 'pub.b', profileId: 'default' }); // card actions turn disabled
+    checkbox('Beta', 'Default').click(); // card actions turn disabled
     expect(document.activeElement).toBe(card()); // syncOpenCard's fallback to the container
 
     sendInventory(withoutBeta);
@@ -226,7 +300,12 @@ describe('experimental apply-to-all-profiles action', () => {
     expect(labels).toContain('Use VS Code instead…');
 
     card().querySelector<HTMLButtonElement>('[data-action="apply-all-experimental"]')!.click();
-    expect(posted).toContainEqual({ type: 'applyToAllProfiles', extId: 'pub.b' });
+    expect(posted).toContainEqual({ type: 'applyToAllProfiles', extId: 'pub.b', requestId: expect.any(String) });
+    sendInventory(inv);
+    expect(checkbox('Beta', 'Work').getAttribute('aria-disabled')).toBe('true');
+    expect(checkbox('Beta', 'Default').getAttribute('aria-disabled')).toBe('true');
+    send({ type: 'changeSettled', requestId: requestIds()[0]! });
+    expect(checkbox('Beta', 'Default').hasAttribute('aria-disabled')).toBe(false);
   });
 
   it('always retains the native guide when no experimental action is eligible', () => {

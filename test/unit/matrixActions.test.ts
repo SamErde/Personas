@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MatrixActions } from '../../src/core/matrixActions';
+import { installInEveryProfileTargets, removeFromEveryProfileTargets } from '../../src/core/inventoryQueries';
+import { buildViewModel, NO_FILTERS } from '../../src/webview/render';
 import type { ExtensionRecord, Inventory, Profile } from '../../src/core/types';
 
 const profile = (id: string, name: string, extra: Partial<Profile> = {}): Profile => ({
@@ -27,9 +29,13 @@ const inventory = (profiles: Profile[], extensions: ExtensionRecord[], warnings:
 });
 
 /** Records every call the service makes through its ports, in order. */
-function harness(opts: { confirm?: boolean; failOn?: string } = {}) {
+function harness(opts: { confirm?: boolean; failOn?: string; current?: Inventory | (() => Inventory) } = {}) {
   const log: string[] = [];
   const actions = new MatrixActions({
+    readInventory: async () => {
+      if (!opts.current) throw new Error('Unexpected inventory read');
+      return typeof opts.current === 'function' ? opts.current() : opts.current;
+    },
     mutations: {
       install: async (extId, profileName) => {
         log.push(`install ${extId} ${profileName ?? '<default>'}`);
@@ -54,9 +60,6 @@ function harness(opts: { confirm?: boolean; failOn?: string } = {}) {
       inform: (message) => {
         log.push(`inform ${message}`);
       },
-      markPending: (extId, profileId) => {
-        log.push(`pending ${extId} ${profileId}`);
-      },
       showCleanupResult: (results) => {
         log.push(`result ${results.map((r) => r.folderName).join(',')}`);
       },
@@ -69,26 +72,53 @@ function harness(opts: { confirm?: boolean; failOn?: string } = {}) {
 }
 
 describe('MatrixActions.toggleCell', () => {
-  it('installs into a named profile by name, then refreshes', async () => {
-    const { actions, log } = harness();
-    const inv = inventory([profile('default', 'Default'), profile('w1', 'Work')], [ext('pub.a', ['default'])]);
-    await actions.toggleCell(inv, 'pub.a', 'w1', true);
-    expect(log).toEqual(['pending pub.a w1', 'install pub.a Work', 'refresh']);
-  });
+  const defaultProfile = profile('default', 'Default');
+  const work = profile('w1', 'Work');
+  const shared = profile('i1', 'Shared', { inheritsDefaultExtensions: true });
+  const agents = profile('builtin/agents', 'Agents', { inheritsDefaultExtensions: true });
 
-  it('re-syncs without acting on a stale uninstall click the inventory no longer shows', async () => {
-    const { actions, log } = harness();
-    const inv = inventory([profile('default', 'Default'), profile('w1', 'Work')], [ext('pub.a', ['default'])]);
-    await actions.toggleCell(inv, 'pub.a', 'w1', false);
-    expect(log).toEqual(['refresh']);
-  });
+  for (const { name, inv, install, expected } of [
+    {
+      name: 'installs into a named profile by name, then refreshes',
+      inv: inventory([defaultProfile, work], [ext('pub.a', ['default'])]),
+      install: true,
+      expected: ['install pub.a Work', 'refresh'],
+    },
+    {
+      name: 'rejects a queued uninstall after the extension became applied to all profiles',
+      inv: inventory([defaultProfile, work], [ext('pub.a', ['default', 'w1'], { applyToAllProfiles: true })]),
+      install: false,
+      expected: ['refresh'],
+    },
+    {
+      name: 'rejects an install that has already been satisfied',
+      inv: inventory([work], [ext('pub.a', ['w1'])]),
+      install: true,
+      expected: ['refresh'],
+    },
+    {
+      name: 're-syncs without acting on a stale uninstall click the inventory no longer shows',
+      inv: inventory([defaultProfile, work], [ext('pub.a', ['default'])]),
+      install: false,
+      expected: ['refresh'],
+    },
+    {
+      name: 'uninstalls without asking while another profile still has a direct install',
+      inv: inventory([defaultProfile, work], [ext('pub.a', ['default', 'w1'])]),
+      install: false,
+      expected: ['uninstall pub.a Work', 'refresh'],
+    },
+  ]) {
+    it(name, async () => {
+      const { actions, log } = harness({ current: inv });
+      await actions.toggleCell(inv, 'pub.a', 'w1', install);
+      expect(log).toEqual(expected);
+    });
+  }
 
   it('re-syncs without acting on an unknown extension, a profile that inherits Default, or no inventory', async () => {
-    const { actions, log } = harness();
-    const inv = inventory(
-      [profile('default', 'Default'), profile('i1', 'Shared', { inheritsDefaultExtensions: true })],
-      [ext('pub.a', ['default', 'i1'])],
-    );
+    const inv = inventory([defaultProfile, shared], [ext('pub.a', ['default', 'i1'])]);
+    const { actions, log } = harness({ current: inv });
     await actions.toggleCell(inv, 'pub.gone', 'default', true);
     await actions.toggleCell(inv, 'pub.a', 'i1', false);
     await actions.toggleCell(undefined, 'pub.a', 'default', false);
@@ -96,69 +126,111 @@ describe('MatrixActions.toggleCell', () => {
   });
 
   it('re-syncs without acting on a profile a parse warning disabled', async () => {
-    const { actions, log } = harness();
     const inv = inventory(
-      [profile('default', 'Default'), profile('w1', 'Work')],
+      [defaultProfile, work],
       [ext('pub.a', [])],
       [{ file: 'extensions.json (Work)', message: 'bad json', affectedProfileIds: ['w1'] }],
     );
+    const { actions, log } = harness({ current: inv });
     await actions.toggleCell(inv, 'pub.a', 'w1', true);
     expect(log).toEqual(['refresh']);
   });
 
-  it('asks before uninstalling from the last direct profile, warning about profiles that inherit Default', async () => {
-    const { actions, log } = harness();
-    const inv = inventory(
-      [
-        profile('default', 'Default'),
-        profile('w1', 'Work'),
-        profile('i1', 'Shared', { inheritsDefaultExtensions: true }),
-      ],
-      // installedIn counts the inheriting profile too; only 'default' is a direct install.
-      [ext('pub.a', ['default', 'i1'], { displayName: 'Alpha' })],
-    );
-    await actions.toggleCell(inv, 'pub.a', 'default', false);
-    expect(log).toEqual([
-      'confirm[Uninstall] "Alpha" is installed only in the "Default" profile. Uninstall it from your last profile?' +
-        " Profiles that inherit the Default profile's extensions (Shared) will also lose it.",
-      'pending pub.a default',
-      'uninstall pub.a <default>',
-      'refresh',
+  it.each([undefined, 'duplicateName', 'profileRegistry'] as const)('honors %s warnings across display and all change paths', async (kind) => {
+    const inv = inventory([work], [ext('pub.a', ['w1']), ext('pub.b', [])], [
+      { file: 'bad', message: 'bad', affectedProfileIds: ['w1'], kind },
     ]);
+    const { actions, log } = harness({ current: inv });
+    for (const row of buildViewModel(inv, NO_FILTERS).rows) {
+      expect(row.cells[0]?.readOnlyReason).toBe(kind ?? 'unreadable');
+      expect(installInEveryProfileTargets(inv, row.id)).toEqual([]);
+      expect(removeFromEveryProfileTargets(inv, row.id)).toEqual([]);
+      await actions.toggleCell(inv, row.id, 'w1', row.id === 'pub.b');
+    }
+    expect(log).toEqual(['refresh', 'refresh']);
   });
 
-  it('leaves the Agents window out of the warning about profiles that inherit Default', async () => {
-    const { actions, log } = harness();
-    const inv = inventory(
-      [
-        profile('default', 'Default'),
-        profile('i1', 'Shared', { inheritsDefaultExtensions: true }),
-        profile('builtin/agents', 'Agents', { inheritsDefaultExtensions: true }),
-      ],
-      [ext('pub.a', ['default', 'i1', 'builtin/agents'], { displayName: 'Alpha' })],
-    );
-    await actions.toggleCell(inv, 'pub.a', 'default', false);
-    expect(log[0]).toBe(
-      'confirm[Uninstall] "Alpha" is installed only in the "Default" profile. Uninstall it from your last profile?' +
-        " Profiles that inherit the Default profile's extensions (Shared) will also lose it.",
-    );
+  it.each([undefined, null, 'false'])('rejects a malformed toggle direction %j', async (direction) => {
+    const inv = inventory([defaultProfile, work, profile('h1', 'Home')], [
+      ext('pub.a', ['default', 'w1']),
+    ]);
+    const { actions, log } = harness({ current: inv });
+    await actions.toggleCell(inv, 'pub.a', 'w1', direction as unknown as boolean);
+    await actions.toggleCell(inv, 'pub.a', 'h1', direction as unknown as boolean);
+    expect(log).toEqual(['refresh', 'refresh']);
   });
 
-  it('omits the warning when the Agents window is the only profile inheriting Default', async () => {
-    const { actions, log } = harness();
-    const inv = inventory(
-      [profile('default', 'Default'), profile('builtin/agents', 'Agents', { inheritsDefaultExtensions: true })],
-      [ext('pub.a', ['default', 'builtin/agents'], { displayName: 'Alpha' })],
-    );
-    await actions.toggleCell(inv, 'pub.a', 'default', false);
-    expect(log[0]).toBe(
-      'confirm[Uninstall] "Alpha" is installed only in the "Default" profile. Uninstall it from your last profile?',
-    );
+  it('rejects an install satisfied on disk before a watcher update', async () => {
+    const profiles = [defaultProfile, work];
+    const inv = inventory(profiles, [ext('pub.a', ['default'])]);
+    const current = inventory(profiles, [ext('pub.a', ['default', 'w1'])]);
+    const { actions, log } = harness({ current });
+    await actions.toggleCell(inv, 'pub.a', 'w1', true);
+    expect(log).toEqual(['refresh']);
   });
+
+  it.each(['applied', 'cascade', 'renamed'])('rechecks a last-profile uninstall after confirmation (%s)', async (drift) => {
+    const inv = inventory([defaultProfile], [ext('pub.a', ['default'])]);
+    const after = inventory(
+      drift === 'cascade'
+        ? [...inv.profiles, shared]
+        : [profile('default', drift === 'renamed' ? 'Changed' : 'Default')],
+      [ext('pub.a', ['default'], { applyToAllProfiles: drift === 'applied' })],
+    );
+    const reads = [inv, after];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.toggleCell(inv, 'pub.a', 'default', false);
+    expect(log).toEqual([expect.stringContaining('confirm[Uninstall]'), 'refresh']);
+  });
+
+  it.each(['another direct install', 'a changed display name'])('stops removal after %s', async (change) => {
+    const profiles = [defaultProfile, work, shared];
+    const inv = inventory(profiles, [ext('pub.a', ['default', 'i1'])]);
+    const after = change === 'another direct install'
+      ? ext('pub.a', ['default', 'i1', 'w1'])
+      : ext('pub.a', ['default', 'i1'], { displayName: 'Changed' });
+    const reads = [inv, inventory(profiles, [after])];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.toggleCell(inv, 'pub.a', 'default', false);
+    expect(log).toEqual([expect.stringContaining('last profile?'), 'refresh']);
+  });
+
+  const lastDefaultPrompt =
+    'confirm[Uninstall] "Alpha" is installed only in the "Default" profile. Uninstall it from your last profile?';
+  const cascadeWarning = " Profiles that inherit the Default profile's extensions (Shared) will also lose it.";
+
+  for (const { name, profiles, installedIn, prompt } of [
+    {
+      name: 'asks before uninstalling from the last direct profile, warning about profiles that inherit Default',
+      profiles: [defaultProfile, work, shared],
+      // installedIn counts the inheriting profile too. Only Default has a direct install.
+      installedIn: ['default', 'i1'],
+      prompt: lastDefaultPrompt + cascadeWarning,
+    },
+    {
+      name: 'leaves the Agents window out of the warning about profiles that inherit Default',
+      profiles: [defaultProfile, shared, agents],
+      installedIn: ['default', 'i1', 'builtin/agents'],
+      prompt: lastDefaultPrompt + cascadeWarning,
+    },
+    {
+      name: 'omits the warning when the Agents window is the only profile inheriting Default',
+      profiles: [defaultProfile, agents],
+      installedIn: ['default', 'builtin/agents'],
+      prompt: lastDefaultPrompt,
+    },
+  ]) {
+    it(name, async () => {
+      const inv = inventory(profiles, [ext('pub.a', installedIn, { displayName: 'Alpha' })]);
+      const { actions, log } = harness({ current: inv });
+      await actions.toggleCell(inv, 'pub.a', 'default', false);
+      expect(log).toEqual([prompt, 'uninstall pub.a <default>', 'refresh']);
+    });
+  }
 
   it('re-syncs without uninstalling when the last-profile prompt is dismissed', async () => {
-    const { actions, log } = harness({ confirm: false });
-    const inv = inventory([profile('default', 'Default'), profile('w1', 'Work')], [ext('pub.a', ['w1'], { displayName: 'Alpha' })]);
+    const inv = inventory([defaultProfile, work], [ext('pub.a', ['w1'], { displayName: 'Alpha' })]);
+    const { actions, log } = harness({ current: inv, confirm: false });
     await actions.toggleCell(inv, 'pub.a', 'w1', false);
     expect(log).toEqual([
       'confirm[Uninstall] "Alpha" is installed only in the "Work" profile. Uninstall it from your last profile?',
@@ -167,28 +239,54 @@ describe('MatrixActions.toggleCell', () => {
   });
 
   it('asks before uninstalling from Default when profiles that inherit it would lose it, even if another profile keeps it', async () => {
-    const { actions, log } = harness({ confirm: false });
     const inv = inventory(
-      [
-        profile('default', 'Default'),
-        profile('w1', 'Work'),
-        profile('i1', 'Shared', { inheritsDefaultExtensions: true }),
-      ],
+      [defaultProfile, work, shared],
       [ext('pub.a', ['default', 'w1', 'i1'], { displayName: 'Alpha' })],
     );
+    const { actions, log } = harness({ current: inv, confirm: false });
     await actions.toggleCell(inv, 'pub.a', 'default', false);
     expect(log).toEqual([
-      'confirm[Uninstall] Uninstall "Alpha" from the "Default" profile?' +
-        " Profiles that inherit the Default profile's extensions (Shared) will also lose it.",
+      'confirm[Uninstall] Uninstall "Alpha" from the "Default" profile?' + cascadeWarning,
       'refresh',
     ]);
   });
+});
 
-  it('uninstalls without asking while another profile still has a direct install', async () => {
-    const { actions, log } = harness();
-    const inv = inventory([profile('default', 'Default'), profile('w1', 'Work')], [ext('pub.a', ['default', 'w1'])]);
-    await actions.toggleCell(inv, 'pub.a', 'w1', false);
-    expect(log).toEqual(['pending pub.a w1', 'uninstall pub.a Work', 'refresh']);
+describe.each(['single', 'bulk'])('%s removal from Default', (mode) => {
+  function withInheritors(...inheritors: [string, string][]) {
+    const profiles = [
+      profile('default', 'Default'),
+      ...inheritors.map(([id, name]) => profile(id, name, { inheritsDefaultExtensions: true })),
+    ];
+    return inventory(profiles, [ext('pub.a', profiles.map((p) => p.id))]);
+  }
+
+  const before = withInheritors(['a', 'Docs, QA'], ['b', 'Test']);
+  it.each([
+    { change: 'same-name replacement', after: withInheritors(['a', 'Docs, QA'], ['c', 'Test']) },
+    { change: 'one name matching the joined names', after: withInheritors(['a', 'Docs, QA, Test']) },
+    { change: 'same joined names with unchanged IDs', after: withInheritors(['a', 'Docs'], ['b', 'QA, Test']) },
+    { change: 'rename', after: withInheritors(['a', 'Docs, QA'], ['b', 'Other']) },
+    { change: 'unchanged membership', after: withInheritors(['a', 'Docs, QA'], ['b', 'Test']), proceed: true },
+    {
+      change: 'only the Agents window profile added',
+      after: withInheritors(['builtin/agents', 'Agents'], ['a', 'Docs, QA'], ['b', 'Test']),
+      proceed: true,
+    },
+  ])('rechecks the profiles that inherit Default after confirmation ($change)', async ({ after, proceed }) => {
+    const reads = mode === 'single' ? [before, after] : [after];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    if (mode === 'single') {
+      // The confirmation describes the fresh read, even if the displayed inventory was stale.
+      await actions.toggleCell(withInheritors(), 'pub.a', 'default', false);
+    } else {
+      await actions.everyProfile(before, 'pub.a', 'remove');
+    }
+
+    const expected = [expect.stringContaining('(Docs, QA, Test)')];
+    if (proceed) expected.push('uninstall pub.a <default>');
+    else if (mode === 'bulk') expected.push(expect.stringContaining('inform Profile membership changed'));
+    expect(log).toEqual([...expected, 'refresh']);
   });
 });
 
@@ -200,14 +298,12 @@ describe('MatrixActions.everyProfile', () => {
     profile('i1', 'Shared', { inheritsDefaultExtensions: true }),
   ];
 
-  it('confirms, marks every target pending, then installs into each missing profile in order', async () => {
-    const { actions, log } = harness();
+  it('confirms then installs into each missing profile in order', async () => {
     const inv = inventory(profiles(), [ext('pub.a', ['w1'], { displayName: 'Alpha' })]);
+    const { actions, log } = harness({ current: inv });
     await actions.everyProfile(inv, 'pub.a', 'install');
     expect(log).toEqual([
       'confirm[Install] Install "Alpha" into 2 profile(s)?\n\nDefault\nHome',
-      'pending pub.a default',
-      'pending pub.a h1',
       'install pub.a <default>',
       'install pub.a Home',
       'refresh',
@@ -215,43 +311,83 @@ describe('MatrixActions.everyProfile', () => {
   });
 
   it('removes from every direct profile, warning about profiles that inherit Default', async () => {
-    const { actions, log } = harness();
     const inv = inventory(profiles(), [ext('pub.a', ['default', 'w1', 'i1'], { displayName: 'Alpha' })]);
+    const { actions, log } = harness({ current: inv });
     await actions.everyProfile(inv, 'pub.a', 'remove');
     expect(log).toEqual([
       'confirm[Remove] Remove "Alpha" from 2 profile(s)?\n\nDefault\nWork\n\n' +
         "Profiles that inherit the Default profile's extensions (Shared) will also lose it.",
-      'pending pub.a default',
-      'pending pub.a w1',
       'uninstall pub.a <default>',
       'uninstall pub.a Work',
       'refresh',
     ]);
   });
 
-  it('stops at the first failure and lets the error reach the caller', async () => {
-    const { actions, log } = harness({ failOn: 'Work' });
+  it('ignores changes to inheriting profiles once Default has been removed', async () => {
+    const inv = inventory(profiles(), [ext('pub.a', ['default', 'w1', 'i1'])]);
+    const after = inventory(profiles().filter((p) => p.id !== 'i1'), [ext('pub.a', ['w1'])]);
+    const reads = [inv, after];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.everyProfile(inv, 'pub.a', 'remove');
+    expect(log).toEqual([
+      expect.stringContaining('confirm[Remove]'),
+      'uninstall pub.a <default>',
+      'uninstall pub.a Work',
+      'refresh',
+    ]);
+  });
+
+  it('leaves Default alone if another confirmed removal became ineligible during the prompt', async () => {
+    const inv = inventory(profiles(), [ext('pub.a', ['default', 'i1', 'w1'])]);
+    const current = inventory(inv.profiles, inv.extensions, [
+      { file: 'Work', message: 'unreadable', affectedProfileIds: ['w1'] },
+    ]);
+    const { actions, log } = harness({ current });
+    await actions.everyProfile(inv, 'pub.a', 'remove');
+    expect(log).toEqual([expect.stringContaining('confirm[Remove]'), expect.stringContaining('inform'), 'refresh']);
+  });
+
+  it('stops if the next target changes before the watcher reports it', async () => {
     const inv = inventory(profiles(), [ext('pub.a', [])]);
+    const changed = inventory(profiles().map((p) => p.id === 'w1' ? { ...p, name: 'Moved' } : p), [
+      ext('pub.a', ['default']),
+    ]);
+    const reads = [inv, changed];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.everyProfile(inv, 'pub.a', 'install');
+    expect(log).toEqual([
+      expect.stringContaining('confirm[Install]'),
+      'install pub.a <default>',
+      expect.stringContaining('inform'),
+      'refresh',
+    ]);
+  });
+
+  it('stops at the first failure and lets the error reach the caller', async () => {
+    const inv = inventory(profiles(), [ext('pub.a', [])]);
+    const { actions, log } = harness({ current: inv, failOn: 'Work' });
     await expect(actions.everyProfile(inv, 'pub.a', 'install')).rejects.toThrow('boom in Work');
     expect(log.filter((l) => l.startsWith('install'))).toEqual(['install pub.a <default>', 'install pub.a Work']);
   });
 
   it('says so and re-syncs when there is nothing to do', async () => {
-    const { actions, log } = harness();
-    const inv = inventory(profiles(), [ext('pub.a', ['default', 'w1', 'h1', 'i1'])]);
+    const inv = inventory(profiles(), [ext('pub.a', ['default', 'w1', 'i1'])], [
+      { file: 'Home', message: 'bad', affectedProfileIds: ['h1'] },
+    ]);
+    const { actions, log } = harness({ current: inv });
     await actions.everyProfile(inv, 'pub.a', 'install');
     await actions.everyProfile(inventory(profiles(), [ext('pub.b', [])]), 'pub.b', 'remove');
     expect(log).toEqual([
-      'inform Already installed in every profile.',
+      'inform No eligible profiles need an install.',
       'refresh',
-      'inform Not directly installed in any profile.',
+      'inform No eligible profiles have a direct install.',
       'refresh',
     ]);
   });
 
   it('re-syncs without acting when the prompt is dismissed or the extension is unknown', async () => {
-    const { actions, log } = harness({ confirm: false });
     const inv = inventory(profiles(), [ext('pub.a', [])]);
+    const { actions, log } = harness({ current: inv, confirm: false });
     await actions.everyProfile(inv, 'pub.a', 'install');
     await actions.everyProfile(inv, 'pub.gone', 'remove');
     expect(log).toEqual(['confirm[Install] Install "pub.a" into 3 profile(s)?\n\nDefault\nWork\nHome', 'refresh', 'refresh']);

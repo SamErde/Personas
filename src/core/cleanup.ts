@@ -29,19 +29,29 @@ export async function buildOrphanInfos(
 }
 
 export class CleanupService {
-  constructor(private readonly trash: (fsPath: string) => Promise<void>) {}
+  constructor(
+    private readonly trash: (fsPath: string) => Promise<void>,
+    private readonly readInventory: () => Promise<Inventory>,
+  ) {}
 
-  /** Deletes exactly the folders passed in; callers must pre-filter to orphan folders — this method performs no orphan verification. */
+  /** Recheck the confirmed selection against fresh, ID-wide orphan evidence before moving anything. */
   async deleteFolders(
-    folders: { folderName: string; fsPath: string }[],
+    folders: { extensionId: string; folderName: string }[],
   ): Promise<{ folderName: string; ok: boolean; error?: string }[]> {
     const results: { folderName: string; ok: boolean; error?: string }[] = [];
-    for (const f of folders) {
+    const inventory = await this.readInventory();
+    const orphans = new Map(inventory.extensions.filter((e) => e.orphaned).map((e) => [e.id, e.versions]));
+    for (const { extensionId, folderName } of folders) {
+      const version = orphans.get(extensionId)?.find((v) => v.folderName === folderName);
+      if (!version || inventory.applicationScopeStateKnown !== true) {
+        results.push({ folderName, ok: false, error: 'Skipped because the folder could not be verified as orphaned.' });
+        continue;
+      }
       try {
-        await this.trash(f.fsPath);
-        results.push({ folderName: f.folderName, ok: true });
+        await this.trash(version.fsPath);
+        results.push({ folderName, ok: true });
       } catch (e) {
-        results.push({ folderName: f.folderName, ok: false, error: asError(e).message });
+        results.push({ folderName, ok: false, error: asError(e).message });
       }
     }
     return results;

@@ -9,6 +9,9 @@ import {
   InventoryService,
   type InventoryIo,
 } from '../../src/core/inventory';
+import { CleanupService } from '../../src/core/cleanup';
+import { MatrixActions } from '../../src/core/matrixActions';
+import { WorkspaceInventoryService } from '../../src/core/workspace';
 import { withoutAgentsWindowProfile } from '../../src/core/inventoryQueries';
 import type { ResolvedPaths } from '../../src/core/paths';
 import type { ManifestEntry, RawProfile } from '../../src/core/parsers';
@@ -680,6 +683,168 @@ describe('InventoryService', () => {
     expect(alpha?.iconFsPath).toBe('/ext/pub.alpha-0.9.0/icon.png');
   });
 
+  const workspaceService = () => new WorkspaceInventoryService({
+    getDescriptor: () => ({ name: 'Work', kind: 'folder', associationUri: 'file:///work', rootFsPaths: [] }),
+    getRuntimeExtensions: () => [],
+    listEntries: async () => [],
+    readCandidateFile: async () => undefined,
+  });
+
+  it('shares one registry read per refresh and parses workspace associations independently', async () => {
+    const uri = 'file:///work';
+    const registries = [
+      JSON.stringify({ ...JSON.parse(storageJson), profileAssociations: { workspaces: { [uri]: 'aaa' } } }),
+      JSON.stringify({ ...JSON.parse(storageJson), profileAssociations: [] }),
+      JSON.stringify({ userDataProfiles: {}, profileAssociations: { workspaces: { [uri]: '__default__profile__' } } }),
+      'PRIVATE_REGISTRY_DATA',
+      '[]',
+      undefined,
+    ];
+    const responses = registries.values();
+    let reads = 0;
+    const io = makeIo({
+      [PATHS.globalExtensionsJson]: defaultManifest,
+      '/data/User/profiles/aaa/extensions.json': profileManifest,
+    }, ['pub.other-1.0.0']);
+    const service = new InventoryService(PATHS, {
+      ...io,
+      readFile: async (p) => {
+        if (p !== PATHS.storageJson) return io.readFile(p);
+        reads++;
+        return responses.next().value;
+      },
+    });
+    const workspace = workspaceService();
+
+    const first = await service.getInventorySnapshot();
+    const second = await service.getInventorySnapshot();
+    const work = await workspace.getWorkspaceInventory(first);
+    expect(work?.activeProfileName).toBe('Work');
+    expect(work?.extensions.find((e) => e.id === 'pub.beta')?.installedInActiveProfile).toBe(true);
+    const badAssociation = await workspace.getWorkspaceInventory(second);
+    expect(badAssociation?.activeProfileName).toBeUndefined();
+    expect(badAssociation?.warnings).toContain('profileAssociations is not an object.');
+    expect(second.inventory).toEqual(first.inventory);
+    expect(second.inventory.extensions.find((e) => e.id === 'pub.other')?.orphaned).toBe(true);
+    expect(reads).toBe(2);
+
+    const badList = await service.getInventorySnapshot();
+    const associated = await workspace.getWorkspaceInventory(badList);
+    expect(badList.inventory.applicationScopeStateKnown).toBe(false);
+    expect(badList.inventory.warnings[0]?.kind).toBe('profileRegistry');
+    expect(associated?.activeProfileName).toBe('Default');
+    expect(associated?.extensions[0]?.installedInActiveProfile).toBe('unknown');
+
+    for (const reason of ['invalid JSON', 'not an object', 'is missing']) {
+      const snapshot = await service.getInventorySnapshot();
+      const current = await workspace.getWorkspaceInventory(snapshot);
+      expect(snapshot.inventory.applicationScopeStateKnown).toBe(false);
+      expect(snapshot.inventory.warnings[0]?.message).toContain(reason);
+      expect(current?.warnings.join(' ')).toContain(reason);
+      expect(current?.extensions[0]?.installedInActiveProfile).toBe('unknown');
+      expect(JSON.stringify([snapshot.inventory, current])).not.toContain('PRIVATE');
+    }
+    expect(reads).toBe(registries.length);
+  });
+
+  it('keeps Default but withholds orphan and application scope evidence if the registry disappears', async () => {
+    const files: Record<string, string> = {
+      [PATHS.storageJson]: storageJson,
+      [PATHS.globalExtensionsJson]: defaultManifest,
+      '/data/User/profiles/aaa/extensions.json': profileManifest,
+    };
+    const service = new InventoryService(PATHS, makeIo(files, ['pub.alpha-1.0.0', 'pub.beta-2.0.0']));
+    expect((await service.getInventory()).profiles).toHaveLength(2);
+
+    delete files[PATHS.storageJson];
+    const inv = await service.getInventory();
+    expect(inv.extensions.map((e) => e.id)).toEqual(['pub.alpha']);
+    expect(inv.applicationScopeStateKnown).toBe(false);
+    expect(inv.warnings).toMatchObject([{ kind: 'profileRegistry', affectedProfileIds: ['default'] }]);
+    expect(inv.warnings[0]?.message).toContain('storage.json is missing');
+
+    for (const valid of ['{}', '{"userDataProfiles":[]}']) {
+      files[PATHS.storageJson] = valid;
+      const recovered = await service.getInventory();
+      expect(recovered.warnings).toEqual([]);
+      expect(recovered.applicationScopeStateKnown).toBe(true);
+      expect(recovered.extensions.find((e) => e.id === 'pub.beta')?.orphaned).toBe(true);
+    }
+  });
+
+  it.each(['registry', 'manifest'])('withholds orphan evidence after skipping malformed %s entries', async (source) => {
+    const profiles = [{ location: 'aaa', name: 'Work' }];
+    const io = makeIo({
+      [PATHS.storageJson]: JSON.stringify({
+        userDataProfiles: source === 'registry' ? [...profiles, { location: 'other' }] : profiles,
+        profileAssociations: { workspaces: { 'file:///work': 'aaa' } },
+      }),
+      [PATHS.globalExtensionsJson]: defaultManifest,
+      '/data/User/profiles/aaa/extensions.json': source === 'manifest'
+        ? JSON.stringify([...JSON.parse(profileManifest), { identifier: { id: 'pub.other' } }])
+        : profileManifest,
+    }, ['pub.other-1.0.0']);
+    const snapshot = await new InventoryService(PATHS, io).getInventorySnapshot();
+    const { inventory } = snapshot;
+    expect(inventory.extensions.map((e) => e.id)).toEqual(['pub.alpha', 'pub.beta']);
+    expect(inventory.applicationScopeStateKnown).toBe(false);
+    expect(inventory.warnings).toHaveLength(1);
+    expect(inventory.warnings[0]?.file).toBe(source === 'registry' ? 'globalStorage/storage.json' : 'profiles/aaa/extensions.json');
+    // A partial list suppresses orphan evidence but leaves the known profiles actionable.
+    expect(inventory.warnings[0]?.affectedProfileIds).toEqual([]);
+    expect(installInEveryProfileTargets(inventory, 'pub.alpha').map((p) => p.id)).toEqual(['aaa']);
+    expect(removeFromEveryProfileTargets(inventory, 'pub.alpha').map((p) => p.id)).toEqual(['default']);
+    const workspace = await workspaceService().getWorkspaceInventory(snapshot);
+    expect(workspace?.activeProfileName).toBe('Work');
+    expect(workspace?.extensions[0]?.installedInActiveProfile).toBe('unknown');
+  });
+
+  it.each([
+    'reinstall', 'missing registry', 'array root', 'invalid profile list', 'unreadable manifest',
+    'obsolete', 'malformed obsolete',
+  ])(
+    'rechecks confirmed orphan folders after a change during the prompt (%s)',
+    async (change) => {
+      const files = new Map<string, string | Error>([[PATHS.storageJson, storageJson]]);
+      const dirs = ['pub.beta-1.0.0', 'pub.other-1.0.0'];
+      const service = new InventoryService(PATHS, {
+        ...makeIo({}, dirs),
+        readFile: async (p) => files.get(p),
+      });
+      const trashed: string[] = [];
+      const results: { folderName: string; ok: boolean }[] = [];
+      const actions = new MatrixActions({
+        readInventory: () => service.getInventory(),
+        mutations: { install: async () => {}, uninstall: async () => {} },
+        cleanup: new CleanupService(async (p) => { trashed.push(p); }, () => service.getInventory()),
+        ui: {
+          confirm: async () => {
+            dirs.push('pub.beta-2.0.0', 'pub.other-2.0.0');
+            const work = '/data/User/profiles/aaa/extensions.json';
+            if (!change.includes('obsolete')) files.set(work, profileManifest);
+            if (change === 'array root') files.set(PATHS.storageJson, '[]');
+            if (change === 'invalid profile list') files.set(PATHS.storageJson, '{"userDataProfiles":{}}');
+            if (change === 'missing registry') files.delete(PATHS.storageJson);
+            if (change === 'unreadable manifest') files.set(work, new Error('locked'));
+            if (change === 'obsolete') files.set(PATHS.obsoleteFile, '{"pub.beta-1.0.0": true}');
+            if (change === 'malformed obsolete') files.set(PATHS.obsoleteFile, '["pub.beta-1.0.0"]');
+            return true;
+          },
+          inform: () => {},
+          showCleanupResult: (items) => results.push(...items),
+        },
+        refresh: async () => {},
+      });
+      await actions.cleanup(await service.getInventory(), [...dirs, 'pub.other-2.0.0', 'pub.other-1.0.0']);
+      const otherEligible = change === 'reinstall' || change === 'obsolete';
+      expect(trashed).toEqual(otherEligible ? ['/ext/pub.other-1.0.0'] : []);
+      expect(results).toMatchObject([
+        { folderName: 'pub.beta-1.0.0', ok: false },
+        { folderName: 'pub.other-1.0.0', ok: otherEligible },
+      ]);
+    },
+  );
+
   it('degrades a corrupt storage.json into a registry-wide warning without rejecting', async () => {
     const io = makeIo({ [PATHS.storageJson]: '{{{' });
     const inv = await new InventoryService(PATHS, io).getInventory();
@@ -742,8 +907,7 @@ describe('InventoryService', () => {
 
   it('degrades an unreadable (EPERM-style) storage.json into a registry-wide warning and suppresses orphans without rejecting', async () => {
     // Mirrors the corrupt-JSON case, but exercises the IO-error path: readFile itself failed
-    // (e.g. a locked file), not JSON.parse. Unreadable must degrade exactly like unparsable —
-    // never conflated with "missing", which would silently skip orphan suppression instead.
+    // (e.g. a locked file), not JSON.parse. Keep the original diagnostic for the read error.
     const unreadable = Object.assign(new Error(`EPERM: operation not permitted, open '${PATHS.storageJson}'`), {
       code: 'EPERM',
     });
@@ -1058,7 +1222,7 @@ describe('InventoryService package metadata', () => {
     let mostAtOnce = 0;
     const order: string[] = [];
     const io: InventoryIo = {
-      readFile: () => Promise.resolve(undefined),
+      readFile: async (p) => p === metadataPaths.storageJson ? '{}' : undefined,
       listDirs: () => Promise.resolve(['pub.alpha-1.0.0', 'pub.alpha-2.0.0', 'pub.beta-1.0.0']),
       readPackageMeta: async (folder) => {
         mostAtOnce = Math.max(mostAtOnce, ++reading);
@@ -1088,7 +1252,7 @@ describe('InventoryService package metadata', () => {
     };
     const inventoryFor = async (folders: string[]) => {
       const io: InventoryIo = {
-        readFile: () => Promise.resolve(undefined),
+        readFile: async (p) => p === metadataPaths.storageJson ? '{}' : undefined,
         listDirs: () => Promise.resolve(folders),
         readPackageMeta: async (folder) => {
           await new Promise((resolve) => setTimeout(resolve, folder.includes('-2.0.0') ? 20 : 1));
@@ -1128,7 +1292,7 @@ describe('InventoryService package metadata', () => {
     };
     const inventoryFor = (folders: string[]) =>
       new InventoryService(metadataPaths, {
-        readFile: () => Promise.resolve(undefined),
+        readFile: async (p) => p === metadataPaths.storageJson ? '{}' : undefined,
         listDirs: () => Promise.resolve(folders),
         readPackageMeta: (folder) => {
           const folderName = folder.slice(folder.lastIndexOf('/') + 1);
@@ -1158,7 +1322,7 @@ describe('InventoryService package metadata', () => {
 
   it('lets a later-precedence folder supply a name when an earlier folder is unresolved', async () => {
     const inventory = await new InventoryService(metadataPaths, {
-      readFile: () => Promise.resolve(undefined),
+      readFile: async (p) => p === metadataPaths.storageJson ? '{}' : undefined,
       listDirs: () => Promise.resolve(['pub.alpha-1.0.0', 'pub.alpha-2.0.0']),
       readPackageMeta: (folder) =>
         Promise.resolve(folder.endsWith('-1.0.0') ? {} : { displayName: 'Resolved by version two' }),

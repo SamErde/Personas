@@ -78,12 +78,9 @@ function dataRow(vm: ViewModel, hooks: MatrixTableHooks, row: RowVm, rowIndex: n
 }
 
 function profileCell(hooks: MatrixTableHooks, row: RowVm, cell: CellVm, cellName: string, statusId: string): HTMLElement {
-  const isPending = hooks.isPending(row.id, cell.profileId);
+  const isPending = !cell.readOnlyReason && hooks.isPending(row.id, cell.profileId);
   const td = el('td', isPending ? 'cell pending' : 'cell');
-  // A pending writable cell stays a checkbox (below); a pending read-only cell has no control.
-  if (isPending && cell.readOnlyReason && cell.readOnlyReason !== 'workspaceOnly') {
-    labelCell(td, glyph('spinner', '◐'), `${cellName}: change in progress`);
-  } else if (cell.readOnlyReason) {
+  if (cell.readOnlyReason) {
     const shown = describeReadOnlyCell(cell.install, cell.readOnlyReason);
     labelCell(td, glyph(`glyph ${shown.className}`, shown.glyph), `${cellName}: ${shown.state}`);
     td.title = shown.title;
@@ -114,7 +111,7 @@ function appendCheckbox(
   }
   // A pending cell stays a checkbox so it keeps focus and its name while the change is in
   // flight. aria-disabled, unlike disabled, leaves it focusable. It shows the current
-  // install (not optimistic UI) until the host's next inventory confirms the change.
+  // install from the latest inventory, even when a watcher refreshes it mid-change.
   const status = el('span', 'sr-only', 'change in progress');
   status.id = pendingStatusId;
   box.setAttribute('aria-disabled', 'true');
