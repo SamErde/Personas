@@ -75,7 +75,10 @@ export type GitConfigSnapshot = {
   entries: GitConfigEntry[];
 };
 
-export type GitConfigResult = GitConfigSnapshot | { kind: 'gitMissing' } | { kind: 'error'; message: string };
+/** A failed read can still identify the repository whose configuration needs repair. */
+export type GitConfigResult = GitConfigSnapshot
+  | { kind: 'gitMissing'; repository?: GitRepository }
+  | { kind: 'error'; message: string; repository?: GitRepository };
 
 export type GitConfigServiceOptions = {
   run: CliRunner;
@@ -217,15 +220,31 @@ function buildFileTree(
 }
 
 /**
- * Where Git looks for global and local configuration, whether or not a file is there yet. The
- * view watches these so that creating one, or giving an empty one its first value, is seen.
+ * Watch listed files and includes, plus the standard locations even if empty, missing or
+ * unreadable. A branch switch can change which onbranch: conditions apply.
  */
-export function standardConfigFiles(home: string, repository: GitRepository | undefined, env: NodeJS.ProcessEnv = process.env): string[] {
+export function gitConfigWatchFiles(home: string, result: GitConfigResult, env: NodeJS.ProcessEnv = process.env): string[] {
+  const files: string[] = [];
+  const addIncludes = (includes: readonly GitConfigInclude[]): void => {
+    for (const include of includes) {
+      files.push(include.path);
+      addIncludes(include.includes);
+    }
+  };
+  if (result.kind === 'ok') {
+    for (const file of result.files) {
+      files.push(file.path);
+      addIncludes(file.includes);
+    }
+  }
+  if (result.repository) {
+    const { gitDir } = result.repository;
+    files.push(path.join(gitDir, 'HEAD'), path.join(gitDir, 'config'), path.join(gitDir, 'config.worktree'));
+  }
   const global = env['GIT_CONFIG_GLOBAL']
     ? [env['GIT_CONFIG_GLOBAL']]
     : [path.join(home, '.gitconfig'), path.join(env['XDG_CONFIG_HOME'] || path.join(home, '.config'), 'git', 'config')];
-  const local = repository ? [path.join(repository.gitDir, 'config'), path.join(repository.gitDir, 'config.worktree')] : [];
-  return [...global, ...local];
+  return [...files, ...global];
 }
 
 /** Whether `folder` or a folder above it holds a `.git` entry, so Git should have found a repository there. */
@@ -302,22 +321,25 @@ export class GitConfigService {
    * one. With no repository, system and global configuration only.
    */
   async inspect(folders: readonly string[] = []): Promise<GitConfigResult> {
+    let repository: GitRepository | undefined;
     try {
       const session = await this.session();
-      return await this.read(session, await this.firstRepository(session.run, folders));
+      repository = await this.firstRepository(session.run, folders);
+      return await this.read(session, repository);
     } catch (error) {
+      const known = repository ? { repository } : {};
       if (error instanceof GitMissingError || (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-        return { kind: 'gitMissing' };
+        return { kind: 'gitMissing', ...known };
       }
-      return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+      return { kind: 'error', message: error instanceof Error ? error.message : String(error), ...known };
     }
   }
 
-  private async read({ run: git, env }: GitSession, repository: GitRepository | undefined): Promise<GitConfigResult> {
+  private async read({ run: git, env }: GitSession, repository: GitRepository | undefined): Promise<GitConfigSnapshot> {
     // Run from the repository root: Git reports the local file relative to where it runs.
     const cwd = repository?.root ?? this.home;
     const listed = await git(['config', '--list', '--show-origin', '--show-scope', '-z'], cwd, repository !== undefined);
-    if (listed.code !== 0) return { kind: 'error', message: listed.stderr.trim() || `git exited with code ${listed.code}` };
+    if (listed.code !== 0) throw new Error(listed.stderr.trim() || `git exited with code ${listed.code}`);
     const all = parseEntries(listed.stdout, cwd);
     // With no repository only system and global configuration is shown: not what the command line
     // or the environment (`GIT_CONFIG_COUNT`) adds, which Git reports under the command scope.
