@@ -13,6 +13,7 @@ export interface EditionInfo {
   installations: Installation[];
   reason?: string;
   resolving?: boolean;
+  failedProbeIds?: string[];
 }
 export interface ProfileLocation {
   id: string;

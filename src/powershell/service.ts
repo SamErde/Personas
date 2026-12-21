@@ -6,6 +6,7 @@ import { inspectProfile } from './files';
 
 type ProbeResult = {home: string; userDirectory: string};
 type CachedProbeOutcome = {result: ProbeResult} | {error: unknown};
+type ProbeFailures = ReadonlyMap<string, CachedProbeOutcome>;
 type ProbeOutcome = CachedProbeOutcome | {skipped: true};
 export interface PowerShellRefresh {
   initial: PowerShellInventory;
@@ -65,24 +66,34 @@ export class PowerShellService {
     const effective = preferencesOf(preferences);
     this.setRuntimeDiscoveryAllowed(effective.allowRuntimeDiscovery);
     this.setWindowsPowerShellIncluded(effective.includeWindowsPowerShell);
+    // Keep each failure until its own probe replaces it, even if a sibling supplies the shared path.
+    const failures = this.failedProbes();
+    const retries = retryFailures && effective.allowRuntimeDiscovery ? failures : undefined;
     if (retryFailures) {
-      this.outcomes = new Map([...this.outcomes].filter(([, outcome]) => 'result' in outcome));
       this.registryDocuments = undefined;
       this.resolvedRegistryDocuments = undefined;
     }
     const generation = ++this.generation;
     const discovered = await this.discover(effective.includeWindowsPowerShell);
-    const working = cloneEditions(discovered);
-    for (const edition of working) {
-      await this.applyEditionCache(edition);
-      this.deduplicateHomes(edition);
-    }
-    const initialEditions = this.initialEditions(working, effective.allowRuntimeDiscovery);
-    const initial = await this.compose(initialEditions);
+    let working: EditionInfo[];
+    let initial: PowerShellInventory;
+    do {
+      working = cloneEditions(discovered);
+      for (const edition of working) {
+        await this.applyEditionCache(edition);
+        this.deduplicateHomes(edition);
+        // A watcher can supersede a retry of an otherwise complete edition.
+        if (edition.installations.some(({executable}) =>
+          failures.has(executable) && (retries || this.inFlight.has(executable)))) {
+          edition.resolving = true;
+        }
+      }
+      initial = await this.compose(this.initialEditions(working, effective.allowRuntimeDiscovery));
+    } while (generation === this.generation && this.takeRecoveredFailures(failures));
     if (generation === this.generation) this.current = initial;
 
-    const settled = initialEditions.some(edition => edition.resolving)
-      ? this.settle(generation, working, effective)
+    const settled = initial.editions.some(edition => edition.resolving)
+      ? this.settle(generation, working, effective, retries)
       : Promise.resolve(undefined);
     return {initial, settled, generation};
   }
@@ -131,29 +142,38 @@ export class PowerShellService {
     generation: number,
     editions: EditionInfo[],
     preferences: PowerShellPreferences,
+    retries?: ProbeFailures,
   ): Promise<PowerShellInventory | undefined> {
     await nextTurn();
-    await Promise.all(editions.map(edition => this.resolveEdition(edition, generation, preferences.allowRuntimeDiscovery)));
+    await Promise.all(editions.map(edition =>
+      this.resolveEdition(edition, generation, preferences.allowRuntimeDiscovery, retries)));
     const inventory = await this.compose(editions);
     if (generation !== this.generation) return undefined;
     this.current = inventory;
     return inventory;
   }
 
-  private async resolveEdition(edition: EditionInfo, generation: number, allowRuntime: boolean): Promise<void> {
+  private async resolveEdition(
+    edition: EditionInfo, generation: number, allowRuntime: boolean, retries?: ProbeFailures,
+  ): Promise<void> {
     try {
-      if (edition.reason === disagreementReason) return;
+      const disagreement = edition.reason === disagreementReason;
       const directories = new Set(
         [edition.userDirectory].filter((value): value is string => !!value).map(value => this.directoryKey(value)),
       );
-      if (allowRuntime) {
-        await this.resolveRuntime(
-          edition, directories, () => this.canProbe(generation, allowRuntime, edition.edition),
-        );
-      }
+      const canStart = () => this.canProbe(generation, allowRuntime, edition.edition);
+      await Promise.all(edition.installations.map(installation => {
+        const cached = this.outcomes.get(installation.executable);
+        if (!cached || 'result' in cached) return;
+        if (cached === retries?.get(installation.executable)) {
+          return this.probeFresh(installation, edition, canStart);
+        }
+        return this.inFlight.get(installation.executable);
+      }));
+      if (allowRuntime && !disagreement) await this.resolveRuntime(edition, directories, canStart);
       this.applySuccessfulOutcomes(edition, directories);
       this.deduplicateHomes(edition);
-      if (directories.size > 1) {
+      if (disagreement || directories.size > 1) {
         edition.userDirectory = undefined;
         edition.reason = disagreementReason;
         return;
@@ -361,8 +381,28 @@ export class PowerShellService {
     else this.activeProbes--;
   }
 
+  /** A retry may have revealed a conflicting path during cache validation or file inspection.
+   * Rebuild before publishing, at most once per recovered executable. */
+  private takeRecoveredFailures(failures: Map<string, CachedProbeOutcome>): boolean {
+    const before = failures.size;
+    for (const executable of failures.keys()) {
+      const current = this.outcomes.get(executable);
+      if (current && 'result' in current) failures.delete(executable);
+    }
+    return failures.size < before;
+  }
+
+  private failedProbes(): Map<string, CachedProbeOutcome> {
+    return new Map([...this.outcomes].filter(([, outcome]) => 'error' in outcome));
+  }
+
   private async compose(editions: EditionInfo[]): Promise<PowerShellInventory> {
     const rows = await Promise.all(buildProfileLocations(this.platform, editions).map(inspectProfile));
+    const failures = this.failedProbes();
+    for (const edition of editions) {
+      const ids = edition.installations.filter(item => failures.has(item.executable)).map(item => item.id);
+      if (ids.length) edition.failedProbeIds = ids;
+    }
     return {editions, rows};
   }
 

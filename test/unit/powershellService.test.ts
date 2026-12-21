@@ -256,6 +256,91 @@ describe('cached Windows registry fallback', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])('retries all remaining failures on Refresh (named retry first: %s)', async namedFirst => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified);
+    if (namedFirst) {
+      await service.resolve(known.id, runtimeAllowed);
+      await (await service.refresh({...runtimeAllowed, allowRuntimeDiscovery:false}, true)).settled;
+      expect(probe).toHaveBeenCalledTimes(3);
+    }
+    await (await service.refresh(runtimeAllowed, true)).settled;
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh', 'other', 'pwsh', 'other']);
+    expect(service.snapshot.editions[0]?.userDirectory).toBe(verified.userDirectory);
+    expect(service.snapshot.editions[0]?.failedProbeIds).toEqual(['other']);
+  });
+
+  it('joins a pending explicit retry when a watcher sees a complete edition', async () => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const result = new Deferred<typeof verified>();
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified).mockReturnValueOnce(result.promise);
+    await service.resolve(known.id, runtimeAllowed);
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(4));
+    const watcher = await service.refresh(runtimeAllowed);
+    expect(watcher.initial.editions[0]?.resolving).toBe(true);
+    result.resolve({home:other.home!, userDirectory:'D:\\Other'});
+    expect(await explicit.settled).toBeUndefined();
+    const settled = await watcher.settled;
+    expect(settled?.editions[0]?.reason).toContain('disagree');
+    expect(settled?.editions[0]?.userDirectory).toBeUndefined();
+    expect(service.row(watcher.initial.rows[0]!.id)).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(4);
+  });
+
+  it('withholds a conflicting Current User path when a retry finishes during cache validation', async () => {
+    const result = new Deferred<typeof verified>();
+    const validation = new Deferred<boolean>();
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked'))
+      .mockResolvedValueOnce({home:'C:\\Other', userDirectory:'D:\\Other'})
+      .mockReturnValueOnce(result.promise);
+    const holds = vi.fn().mockResolvedValue(true);
+    const service = serviceFor([pwsh([known, installation('shim', 'C:\\shim.exe')])], probe, 'win32', holds);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(3));
+    holds.mockClear().mockReturnValueOnce(validation.promise);
+    const watcher = service.refresh(runtimeAllowed);
+    await vi.waitFor(() => expect(holds).toHaveBeenCalledTimes(1));
+    result.resolve(verified);
+    await explicit.settled;
+    validation.resolve(true);
+
+    const latest = await watcher;
+    expect(latest.initial.editions[0]?.reason).toContain('disagree');
+    expect(latest.initial.rows[0]?.path).toBeUndefined();
+    expect(service.row(explicit.initial.rows[0]!.id)).toBeUndefined();
+    await latest.settled;
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
+  it('updates a retried home without clearing an existing Current User disagreement', async () => {
+    const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
+    const shim = installation('shim', 'C:\\shim.exe');
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service} = windows(probe, [known, other, shim]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockResolvedValueOnce(verified)
+      .mockResolvedValueOnce({home:other.home, userDirectory:'D:\\Other'})
+      .mockResolvedValueOnce({home:'C:\\Third', userDirectory:verified.userDirectory});
+    await service.resolve(known.id, runtimeAllowed);
+    await service.resolve(other.id, runtimeAllowed);
+    const refresh = await service.refresh(runtimeAllowed, true);
+    expect(refresh.initial.editions[0]?.reason).toContain('disagree');
+    const settled = await refresh.settled;
+    expect(settled?.editions[0]?.userDirectory).toBeUndefined();
+    expect(settled?.editions[0]?.reason).toContain('disagree');
+    expect(settled?.editions[0]?.installations.find(item => item.id === shim.id)?.home).toBe('C:\\Third');
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh', 'other', 'shim', 'pwsh', 'other', 'shim']);
+  });
+
   it('tries a newly discovered installation without retrying cached failures', async () => {
     const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
     const probe = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue({...verified, home:other.home});

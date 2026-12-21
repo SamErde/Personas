@@ -143,8 +143,14 @@ function renderNotices(edition: EditionInfo, names: Map<string, string>, allowRu
     return [note('Resolving profile locations…',
       'Personas is resolving the detected edition’s canonical profile paths in the background.', false)];
   }
+  const actions = allowRuntimeDiscovery ? edition.installations
+    .filter(item => pending.includes(item) || edition.failedProbeIds?.includes(item.id))
+    .map(item => renderResolve(item, names.get(item.id))) : [];
   if (!pending.length) {
-    return edition.reason ? [note(edition.reason, edition.reason, edition.installations.length > 0)] : [];
+    const notices = edition.reason ? [note(edition.reason, edition.reason, edition.installations.length > 0)] : [];
+    if (actions.length) notices.push(note('Profile path check failed',
+      'PowerShell could not verify its profile paths. The listed locations are still available.', true));
+    return [...notices, ...actions];
   }
   const allUsers = pending.some(installation => !installation.home);
   const summary = !edition.userDirectory
@@ -155,7 +161,6 @@ function renderNotices(edition: EditionInfo, names: Map<string, string>, allowRu
     `Personas could not find the ${scopes} for ${edition.edition} without starting PowerShell.`,
     edition.reason ?? '',
   ].filter(Boolean).join('\n');
-  const actions = allowRuntimeDiscovery ? pending.map(i => renderResolve(i, names.get(i.id))) : [];
   const notice = note(summary, explanation, true);
   notice.classList.add('ps-unresolved');
   return [notice, ...actions];
