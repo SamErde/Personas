@@ -183,6 +183,18 @@ describe('MatrixActions.toggleCell', () => {
     expect(log).toEqual([expect.stringContaining('confirm[Uninstall]'), 'refresh']);
   });
 
+  it.each(['another direct install', 'a changed display name'])('stops removal after %s', async (change) => {
+    const profiles = [defaultProfile, work, shared];
+    const inv = inventory(profiles, [ext('pub.a', ['default', 'i1'])]);
+    const after = change === 'another direct install'
+      ? ext('pub.a', ['default', 'i1', 'w1'])
+      : ext('pub.a', ['default', 'i1'], { displayName: 'Changed' });
+    const reads = [inv, inventory(profiles, [after])];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.toggleCell(inv, 'pub.a', 'default', false);
+    expect(log).toEqual([expect.stringContaining('last profile?'), 'refresh']);
+  });
+
   const lastDefaultPrompt =
     'confirm[Uninstall] "Alpha" is installed only in the "Default" profile. Uninstall it from your last profile?';
   const cascadeWarning = " Profiles that inherit the Default profile's extensions (Shared) will also lose it.";
@@ -240,6 +252,44 @@ describe('MatrixActions.toggleCell', () => {
   });
 });
 
+describe.each(['single', 'bulk'])('%s removal from Default', (mode) => {
+  function withInheritors(...inheritors: [string, string][]) {
+    const profiles = [
+      profile('default', 'Default'),
+      ...inheritors.map(([id, name]) => profile(id, name, { inheritsDefaultExtensions: true })),
+    ];
+    return inventory(profiles, [ext('pub.a', profiles.map((p) => p.id))]);
+  }
+
+  const before = withInheritors(['a', 'Docs, QA'], ['b', 'Test']);
+  it.each([
+    { change: 'same-name replacement', after: withInheritors(['a', 'Docs, QA'], ['c', 'Test']) },
+    { change: 'one name matching the joined names', after: withInheritors(['a', 'Docs, QA, Test']) },
+    { change: 'same joined names with unchanged IDs', after: withInheritors(['a', 'Docs'], ['b', 'QA, Test']) },
+    { change: 'rename', after: withInheritors(['a', 'Docs, QA'], ['b', 'Other']) },
+    { change: 'unchanged membership', after: withInheritors(['a', 'Docs, QA'], ['b', 'Test']), proceed: true },
+    {
+      change: 'only the Agents window profile added',
+      after: withInheritors(['builtin/agents', 'Agents'], ['a', 'Docs, QA'], ['b', 'Test']),
+      proceed: true,
+    },
+  ])('rechecks the profiles that inherit Default after confirmation ($change)', async ({ after, proceed }) => {
+    const reads = mode === 'single' ? [before, after] : [after];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    if (mode === 'single') {
+      // The confirmation describes the fresh read, even if the displayed inventory was stale.
+      await actions.toggleCell(withInheritors(), 'pub.a', 'default', false);
+    } else {
+      await actions.everyProfile(before, 'pub.a', 'remove');
+    }
+
+    const expected = [expect.stringContaining('(Docs, QA, Test)')];
+    if (proceed) expected.push('uninstall pub.a <default>');
+    else if (mode === 'bulk') expected.push(expect.stringContaining('inform Profile membership changed'));
+    expect(log).toEqual([...expected, 'refresh']);
+  });
+});
+
 describe('MatrixActions.everyProfile', () => {
   const profiles = () => [
     profile('default', 'Default'),
@@ -267,6 +317,20 @@ describe('MatrixActions.everyProfile', () => {
     expect(log).toEqual([
       'confirm[Remove] Remove "Alpha" from 2 profile(s)?\n\nDefault\nWork\n\n' +
         "Profiles that inherit the Default profile's extensions (Shared) will also lose it.",
+      'uninstall pub.a <default>',
+      'uninstall pub.a Work',
+      'refresh',
+    ]);
+  });
+
+  it('ignores changes to inheriting profiles once Default has been removed', async () => {
+    const inv = inventory(profiles(), [ext('pub.a', ['default', 'w1', 'i1'])]);
+    const after = inventory(profiles().filter((p) => p.id !== 'i1'), [ext('pub.a', ['w1'])]);
+    const reads = [inv, after];
+    const { actions, log } = harness({ current: () => reads.shift()! });
+    await actions.everyProfile(inv, 'pub.a', 'remove');
+    expect(log).toEqual([
+      expect.stringContaining('confirm[Remove]'),
       'uninstall pub.a <default>',
       'uninstall pub.a Work',
       'refresh',
