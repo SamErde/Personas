@@ -5,7 +5,9 @@ import { discoverPowerShell, documentsDirectory, isPowerShellHome, probeInstalla
 import { inspectProfile } from './files';
 
 type ProbeResult = {home: string; userDirectory: string};
-type CachedProbeOutcome = {result: ProbeResult} | {error: unknown};
+type ProbeFailure = {error: unknown; edition: EditionInfo['edition']};
+type CachedProbeOutcome = {result: ProbeResult} | ProbeFailure;
+type ProbeFailures = Map<string, ProbeFailure>;
 type ProbeOutcome = CachedProbeOutcome | {skipped: true};
 export interface PowerShellRefresh {
   initial: PowerShellInventory;
@@ -41,6 +43,7 @@ function needsResolution(edition: EditionInfo): boolean {
 
 export class PowerShellService {
   private outcomes = new Map<string, CachedProbeOutcome>();
+  private pendingRetries: ProbeFailures = new Map();
   private inFlight = new Map<string, Promise<ProbeOutcome>>();
   private activeProbes = 0;
   private probeWaiters: Array<()=>void> = [];
@@ -65,24 +68,55 @@ export class PowerShellService {
     const effective = preferencesOf(preferences);
     this.setRuntimeDiscoveryAllowed(effective.allowRuntimeDiscovery);
     this.setWindowsPowerShellIncluded(effective.includeWindowsPowerShell);
+    const failures = this.failedProbes();
+    // A watcher can supersede Refresh before a probe starts. Carry its request only
+    // while the same failure is cached. Even another failed attempt replaces that object.
+    const retries = new Map([...failures].filter(([executable, failure]) =>
+      effective.allowRuntimeDiscovery && (effective.includeWindowsPowerShell || failure.edition !== 'Windows PowerShell')
+      && (retryFailures || this.pendingRetries.get(executable) === failure)));
+    this.pendingRetries = retries;
     if (retryFailures) {
-      this.outcomes = new Map([...this.outcomes].filter(([, outcome]) => 'result' in outcome));
       this.registryDocuments = undefined;
       this.resolvedRegistryDocuments = undefined;
     }
     const generation = ++this.generation;
-    const discovered = await this.discover(effective.includeWindowsPowerShell);
-    const working = cloneEditions(discovered);
-    for (const edition of working) {
-      await this.applyEditionCache(edition);
-      this.deduplicateHomes(edition);
+    const retire = () => { if (generation === this.generation) retries.clear(); };
+    try {
+      const refresh = await this.prepareRefresh(generation, effective, failures, retries);
+      return {...refresh, settled: refresh.settled.finally(retire)};
+    } catch (error) {
+      retire();
+      throw error;
     }
-    const initialEditions = this.initialEditions(working, effective.allowRuntimeDiscovery);
-    const initial = await this.compose(initialEditions);
+  }
+
+  private async prepareRefresh(
+    generation: number, effective: PowerShellPreferences, failures: ProbeFailures, retries: ProbeFailures,
+  ): Promise<PowerShellRefresh> {
+    const discovered = await this.discover(effective.includeWindowsPowerShell);
+    let working: EditionInfo[];
+    let initial: PowerShellInventory;
+    do {
+      working = cloneEditions(discovered);
+      for (const edition of working) {
+        await this.applyEditionCache(edition);
+        this.deduplicateHomes(edition);
+        // A watcher can supersede a retry of an otherwise complete edition.
+        if (edition.installations.some(({executable}) =>
+          failures.has(executable) && (retries.has(executable) || this.inFlight.has(executable)))) {
+          edition.resolving = true;
+        }
+      }
+      if (generation === this.generation && retries.size) {
+        const present = new Set(working.flatMap(edition => edition.installations.map(item => item.executable)));
+        for (const executable of retries.keys()) if (!present.has(executable)) retries.delete(executable);
+      }
+      initial = await this.compose(this.initialEditions(working, effective.allowRuntimeDiscovery));
+    } while (generation === this.generation && this.takeRecoveredFailures(failures));
     if (generation === this.generation) this.current = initial;
 
-    const settled = initialEditions.some(edition => edition.resolving)
-      ? this.settle(generation, working, effective)
+    const settled = initial.editions.some(edition => edition.resolving)
+      ? this.settle(generation, working, effective, retries)
       : Promise.resolve(undefined);
     return {initial, settled, generation};
   }
@@ -90,12 +124,20 @@ export class PowerShellService {
   setRuntimeDiscoveryAllowed(allowed: boolean): void {
     if (this.runtimeDiscoveryAllowed === allowed) return;
     this.runtimeDiscoveryAllowed = allowed;
-    if (!allowed) this.generation++;
+    if (!allowed) {
+      this.pendingRetries.clear();
+      this.generation++;
+    }
   }
 
   setWindowsPowerShellIncluded(included: boolean): void {
     if (this.windowsPowerShellIncluded === included) return;
     this.windowsPowerShellIncluded = included;
+    if (!included) {
+      for (const [executable, failure] of this.pendingRetries) {
+        if (failure.edition === 'Windows PowerShell') this.pendingRetries.delete(executable);
+      }
+    }
     this.generation++;
   }
 
@@ -131,29 +173,38 @@ export class PowerShellService {
     generation: number,
     editions: EditionInfo[],
     preferences: PowerShellPreferences,
+    retries: ProbeFailures,
   ): Promise<PowerShellInventory | undefined> {
     await nextTurn();
-    await Promise.all(editions.map(edition => this.resolveEdition(edition, generation, preferences.allowRuntimeDiscovery)));
+    await Promise.all(editions.map(edition =>
+      this.resolveEdition(edition, generation, preferences.allowRuntimeDiscovery, retries)));
     const inventory = await this.compose(editions);
     if (generation !== this.generation) return undefined;
     this.current = inventory;
     return inventory;
   }
 
-  private async resolveEdition(edition: EditionInfo, generation: number, allowRuntime: boolean): Promise<void> {
+  private async resolveEdition(
+    edition: EditionInfo, generation: number, allowRuntime: boolean, retries: ProbeFailures,
+  ): Promise<void> {
     try {
-      if (edition.reason === disagreementReason) return;
+      const disagreement = edition.reason === disagreementReason;
       const directories = new Set(
         [edition.userDirectory].filter((value): value is string => !!value).map(value => this.directoryKey(value)),
       );
-      if (allowRuntime) {
-        await this.resolveRuntime(
-          edition, directories, () => this.canProbe(generation, allowRuntime, edition.edition),
-        );
-      }
+      const canStart = () => this.canProbe(generation, allowRuntime, edition.edition);
+      await Promise.all(edition.installations.map(installation => {
+        const cached = this.outcomes.get(installation.executable);
+        if (!cached || 'result' in cached) return;
+        if (cached === retries.get(installation.executable)) {
+          return this.probeFresh(installation, edition, canStart);
+        }
+        return this.inFlight.get(installation.executable);
+      }));
+      if (allowRuntime && !disagreement) await this.resolveRuntime(edition, directories, canStart);
       this.applySuccessfulOutcomes(edition, directories);
       this.deduplicateHomes(edition);
-      if (directories.size > 1) {
+      if (disagreement || directories.size > 1) {
         edition.userDirectory = undefined;
         edition.reason = disagreementReason;
         return;
@@ -341,7 +392,7 @@ export class PowerShellService {
     try {
       if (!canStart()) return {skipped:true};
       try { return {result:await this.probe(installation, edition.edition)}; }
-      catch (error) { return {error}; }
+      catch (error) { return {error, edition: edition.edition}; }
     } finally {
       this.releaseProbeSlot();
     }
@@ -361,8 +412,32 @@ export class PowerShellService {
     else this.activeProbes--;
   }
 
+  /** A retry may have revealed a conflicting path during cache validation or file inspection.
+   * Rebuild before publishing, at most once per recovered executable. */
+  private takeRecoveredFailures(failures: ProbeFailures): boolean {
+    const before = failures.size;
+    for (const executable of failures.keys()) {
+      const current = this.outcomes.get(executable);
+      if (current && 'result' in current) failures.delete(executable);
+    }
+    return failures.size < before;
+  }
+
+  private failedProbes(): ProbeFailures {
+    const failures: ProbeFailures = new Map();
+    for (const [executable, outcome] of this.outcomes) {
+      if ('error' in outcome) failures.set(executable, outcome);
+    }
+    return failures;
+  }
+
   private async compose(editions: EditionInfo[]): Promise<PowerShellInventory> {
     const rows = await Promise.all(buildProfileLocations(this.platform, editions).map(inspectProfile));
+    const failures = this.failedProbes();
+    for (const edition of editions) {
+      const ids = edition.installations.filter(item => failures.has(item.executable)).map(item => item.id);
+      if (ids.length) edition.failedProbeIds = ids;
+    }
     return {editions, rows};
   }
 

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as files from '../../src/powershell/files';
+import { PowerShellService } from '../../src/powershell/service';
 import { buildProfileLocations, type EditionInfo, type PowerShellInventory, type ProfileRow } from '../../src/powershell/profiles';
 import { powerShellProfilesBody } from '../../src/panel/powerShellProfilesMarkup';
 import type { PowerShellAction } from '../../src/protocol';
@@ -255,7 +257,55 @@ describe('row menu', () => {
 });
 
 describe('section actions', () => {
-  it('offers to resolve only where a location is unresolved, and names the program it will start', () => {
+  it('keeps Windows fallback rows usable and retries only the named failed installation', async ({ onTestFinished }) => {
+    const inspect = vi.spyOn(files, 'inspectProfile').mockImplementation(async location => ({
+      ...location, state: location.path ? 'existing' : 'unresolved',
+    }));
+    onTestFinished(() => inspect.mockRestore());
+    const installations = ['7', '7-preview'].map(id => ({
+      id, home: `C:\\PowerShell\\${id}`, executable: `C:\\PowerShell\\${id}\\pwsh.exe`,
+    }));
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const service = new PowerShellService(
+      async () => [{ edition: 'PowerShell 7', installations }], probe, 'win32', undefined, async () => 'D:\\Documents',
+    );
+    const allowed = { allowRuntimeDiscovery: true, includeWindowsPowerShell: true };
+    const refresh = await service.refresh(allowed);
+    render(refresh.initial);
+    expect(all('.ps-resolve')).toHaveLength(0);
+    await refresh.settled;
+    render(service.snapshot);
+    expect(all('.ps-resolve').map(button => button.textContent)).toEqual([
+      'Run pwsh.exe (7) to resolve', 'Run pwsh.exe (7-preview) to resolve',
+    ]);
+    expect(all('.ps-unresolved')).toHaveLength(0);
+    const fallback = rowFor('Current User/All Hosts');
+    expect(fallback.title).toContain('D:\\Documents\\PowerShell\\profile.ps1');
+    expect(fallback.querySelector('.ps-open:enabled')).toBeTruthy();
+
+    renderPowerShell(service.snapshot, () => {}, false);
+    expect(all('.ps-resolve')).toHaveLength(0);
+    render({ ...service.snapshot, wsl: true });
+    expect(all('.ps-resolve')).toHaveLength(0);
+    const watcher = await service.refresh(allowed);
+    expect(await watcher.settled).toBeUndefined();
+    render(watcher.initial);
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    one('.ps-resolve[data-ps-id="7-preview"]').click();
+    expect(sent).toEqual([{ type: 'powerShellAction', action: 'resolve', id: '7-preview' }]);
+    probe.mockResolvedValueOnce({ home: installations[1]!.home, userDirectory: 'E:\\Verified\\PowerShell' });
+    await service.resolve(sent[0]!.id!, allowed);
+    await (await service.refresh(allowed)).settled;
+    render(service.snapshot);
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(probe).toHaveBeenLastCalledWith(installations[1], 'PowerShell 7');
+    expect(rowFor('Current User/All Hosts').title).toContain('E:\\Verified\\PowerShell\\profile.ps1');
+    expect(service.row(fallback.dataset.psRow!)).toBeUndefined();
+    expect(all('.ps-resolve').map(button => button.dataset.psId)).toEqual(['7']);
+  });
+
+  it('offers to resolve an unresolved location and names the program it will start', () => {
     render(inventory(console7));
     expect(all('.ps-resolve')).toHaveLength(0);
 
