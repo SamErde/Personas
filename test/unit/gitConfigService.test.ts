@@ -37,7 +37,8 @@ async function sandbox(globalConfig: (dirs: { home: string; repo: string }) => s
   await fs.mkdir(home);
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
   // Even the fixture's commit objects and template hooks must stay independent of the caller's Git.
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GIT_|EMAIL$)/i.test(name)));
+  const inherited = Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !/^(GIT_|EMAIL$|XDG_CONFIG_HOME$)/i.test(name)));
   const env: NodeJS.ProcessEnv = {
     ...inherited,
     GIT_CONFIG_NOSYSTEM: '1',
@@ -87,11 +88,22 @@ it('reports the effective identity with the file each value comes from', async (
   ]);
 });
 
-it('resolves a relative config path from the directory Git ran in through a symlink', async () => {
+it('resolves the config at the repository root and from a nested directory through a symlink', async () => {
   const { root, repo, service } = await sandbox(() => base);
+  expect((await service.resolveRepository([repo]))?.configPath).toBe(path.join(repo, '.git', 'config'));
   const link = path.join(root, 'link');
   await fs.symlink(repo, link, 'junction');
-  expect((await service.resolveRepository([path.join(link, 'src')]))?.configPath).toBe(path.join(repo, '.git', 'config'));
+  const nested = path.join(link, 'src', 'sub');
+  await fs.mkdir(nested);
+  const repository = await service.resolveRepository([nested]);
+  expect(repository!.configPath).toBe(path.join(repository!.root, '.git', 'config'));
+});
+
+it.skipIf(platform === 'win32')('keeps a newline inside the subdirectory prefix Git reports', async () => {
+  const { repo, service } = await sandbox(() => base);
+  const folder = path.join(repo, 'a\nb', 'src');
+  await fs.mkdir(folder, { recursive: true });
+  expect((await service.resolveRepository([folder]))?.configPath).toBe(path.join(repo, '.git', 'config'));
 });
 
 it.each(['empty config', 'failed listing'])('watches the shared config in a linked worktree after an initial %s', async (scenario) => {

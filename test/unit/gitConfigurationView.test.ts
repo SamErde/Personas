@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { GitConfigService, type GitConfigResult, type GitConfigSnapshot, type GitRepository } from '../../src/git/configService';
 import { GitConfigurationView, type GitNode } from '../../src/panel/gitConfigurationView';
 
-vi.mock('node:fs/promises', () => ({ access: async () => undefined, realpath: async (folder: string) => folder }));
+vi.mock('node:fs/promises', () => ({ access: async () => undefined }));
 
 /** The parts of VS Code the view touches. The tests drive its events and read what the view set. */
 const mock = vi.hoisted(() => ({
@@ -418,7 +418,7 @@ it.each([
       if (!root) throw new Error('expected a Git working directory');
       const gitDir = root === beta ? betaDir : path.join(root, '.git');
       const config = root === beta ? betaConfig : path.join(gitDir, 'config');
-      if (args[0] === 'rev-parse') return { code: 0, stdout: `${gitDir}\n${root}\n${config}\n`, stderr: '' };
+      if (args[0] === 'rev-parse') return { code: 0, stdout: `${gitDir}\n${root}\n${config}\n\n`, stderr: '' };
       if (args.join(' ') !== 'config --list --show-origin --show-scope -z') throw new Error('unexpected Git command');
       if (root === beta && broken) {
         if (failure === 'ENOENT') throw Object.assign(new Error('missing'), { code: 'ENOENT' });

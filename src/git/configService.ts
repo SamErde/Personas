@@ -296,18 +296,18 @@ export class GitConfigService {
    */
   private async findRepository(git: GitRun, folder: string): Promise<GitRepository | undefined> {
     // Starting Git in a folder that is gone fails the same way as Git itself being absent.
-    // Resolve once so relative --git-path output uses Git's physical working directory.
-    const cwd = await fs.realpath(folder).catch(() => undefined);
-    if (!cwd) return undefined;
-    const result = await git(['rev-parse', '--absolute-git-dir', '--show-toplevel', '--git-path', 'config'], cwd);
-    const [gitDir, root, config] = result.stdout.split(/\r?\n/);
-    if (result.code === 0 && gitDir && root && config) {
-      const configPath = path.resolve(cwd, config);
+    if (!(await exists(folder))) return undefined;
+    const result = await git(['rev-parse', '--absolute-git-dir', '--show-toplevel', '--git-path', 'config', '--show-prefix'], folder);
+    // Keep the entire prefix, even when empty at the root or containing a newline in a subdirectory.
+    const [gitDir, root, config, ...prefix] = result.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+    if (result.code === 0 && gitDir && root && config && prefix.length) {
+      // --git-path can be relative to Git's working directory, including when reached through a symlink.
+      const configPath = path.resolve(root, prefix.join('\n'), config);
       return { name: path.basename(root), root: path.resolve(root), gitDir: path.resolve(gitDir), configPath };
     }
     // Git found a repository but no work tree: the folder is inside the `.git` folder itself.
     if (gitDir && !root) return undefined;
-    if (await hasGitEntryAbove(cwd)) throw new Error(result.stderr.trim() || 'Git could not read this repository.');
+    if (await hasGitEntryAbove(folder)) throw new Error(result.stderr.trim() || 'Git could not read this repository.');
     return undefined;
   }
 
