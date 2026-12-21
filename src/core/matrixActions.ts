@@ -46,12 +46,16 @@ export class MatrixActions {
     const current = await this.deps.readInventory();
     if (!stillTarget(flow.targets(current, extId), profile)) return this.deps.refresh();
     if (!install) {
-      const question = uninstallQuestion(current, extId, profile);
-      if (question) {
+      const impact = uninstallImpact(current, extId, profile);
+      if (impact.lastProfile || impact.inheriting.length > 0) {
+        const question = uninstallQuestion(profile, impact);
         if (!await this.deps.ui.confirm(question, 'Uninstall')) return this.deps.refresh();
         // A modal can outlive the profile, its eligibility, or the effects the user agreed to.
         const after = await this.deps.readInventory();
-        if (!stillTarget(flow.targets(after, extId), profile) || uninstallQuestion(after, extId, profile) !== question) {
+        if (!stillTarget(flow.targets(after, extId), profile)) return this.deps.refresh();
+        const latest = uninstallImpact(after, extId, profile);
+        if (latest.lastProfile !== impact.lastProfile || latest.displayName !== impact.displayName ||
+            !sameInheritors(latest.inheriting, impact.inheriting)) {
           return this.deps.refresh();
         }
       }
@@ -73,7 +77,8 @@ export class MatrixActions {
       return this.deps.refresh();
     }
     // Removal warns like the last-profile path in toggleCell whenever Default is a target.
-    const cascade = op === 'remove' ? cascadeWarning(inv, targets.some((p) => p.isDefault)) : '';
+    const inheriting = op === 'remove' && targets.some((p) => p.isDefault) ? affectedInheritors(inv) : [];
+    const cascade = cascadeWarning(inheriting);
     const confirmed = await this.deps.ui.confirm(
       `${flow.verb} "${ext.displayName}" ${flow.preposition} ${targets.length} profile(s)?\n\n${targets.map((p) => p.name).join('\n')}${cascade ? `\n\n${cascade}` : ''}`,
       flow.verb,
@@ -88,7 +93,7 @@ export class MatrixActions {
       const remaining = targets.slice(index);
       const removingDefault = op === 'remove' && remaining.some((target) => target.isDefault);
       if (remaining.some((target) => !stillTarget(eligible, target)) ||
-          (removingDefault && cascadeWarning(current, true) !== cascade)) {
+          (removingDefault && !sameInheritors(affectedInheritors(current), inheriting))) {
         this.deps.ui.inform('Profile membership changed. Stopped the remaining changes.');
         break;
       }
@@ -134,14 +139,27 @@ function stillTarget(targets: Profile[], expected: Profile): boolean {
   return targets.some((p) => p.id === expected.id && p.name === expected.name && p.isDefault === expected.isDefault);
 }
 
+type Inheritor = Pick<Profile, 'id' | 'name'>;
+
+interface UninstallImpact {
+  lastProfile: boolean;
+  displayName: string;
+  inheriting: Inheritor[];
+}
+
 /** Only direct installs count toward the last-profile check. Removing from Default can also
  * affect inheriting profiles even if another direct install remains. */
-function uninstallQuestion(inv: Inventory, extId: string, profile: Profile): string | undefined {
+function uninstallImpact(inv: Inventory, extId: string, profile: Profile): UninstallImpact {
   const direct = directInstallProfileIds(inv, extId);
-  const lastProfile = direct.length === 1 && direct[0] === profile.id;
-  const cascade = cascadeWarning(inv, profile.isDefault);
-  if (!lastProfile && !cascade) return undefined;
-  const displayName = inv.extensions.find((e) => e.id === extId)?.displayName ?? extId;
+  return {
+    lastProfile: direct.length === 1 && direct[0] === profile.id,
+    displayName: inv.extensions.find((e) => e.id === extId)?.displayName ?? extId,
+    inheriting: profile.isDefault ? affectedInheritors(inv) : [],
+  };
+}
+
+function uninstallQuestion(profile: Profile, { lastProfile, displayName, inheriting }: UninstallImpact): string {
+  const cascade = cascadeWarning(inheriting);
   const question = lastProfile
     ? `"${displayName}" is installed only in the "${profile.name}" profile. Uninstall it from your last profile?`
     : `Uninstall "${displayName}" from the "${profile.name}" profile?`;
@@ -163,16 +181,21 @@ const EVERY_PROFILE = {
   },
 } as const;
 
-/**
- * Sentence added to uninstall confirmations when the Default profile is affected and other
- * profiles inherit its extensions — they lose the extension too. Empty when not applicable.
- * The Agents window profile is left out: whether an extension runs there depends on VS Code
- * state Personas can't reliably check, so its column tooltip states the effect instead.
- */
-function cascadeWarning(inv: Inventory, defaultIsAffected: boolean): string {
-  const inheriting = defaultIsAffected
-    ? inv.profiles.filter((p) => p.inheritsDefaultExtensions && !isAgentsWindowProfile(p))
-    : [];
+/** The Agents window profile is left out: whether an extension runs there depends on VS Code
+ * state Personas can't reliably check, so its column tooltip states the effect instead. */
+function affectedInheritors(inv: Inventory): Inheritor[] {
+  return inv.profiles
+    .filter((p) => p.inheritsDefaultExtensions && !isAgentsWindowProfile(p))
+    .map(({ id, name }) => ({ id, name }));
+}
+
+// Distinct profiles (or even distinct lists of names) can render the same warning.
+function sameInheritors(current: Inheritor[], expected: Inheritor[]): boolean {
+  return current.length === expected.length &&
+    current.every((p, i) => p.id === expected[i]?.id && p.name === expected[i]?.name);
+}
+
+function cascadeWarning(inheriting: Inheritor[]): string {
   return inheriting.length > 0
     ? `Profiles that inherit the Default profile's extensions (${inheriting.map((p) => p.name).join(', ')}) will also lose it.`
     : '';
