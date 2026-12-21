@@ -1,5 +1,5 @@
 import type { Inventory, OrphanInfo, WorkspaceInventory } from '../core/types';
-import type { HostToMatrix, MatrixFilters, MatrixGroupBy, MatrixToHost, MatrixView } from '../protocol';
+import type { HostToMatrix, MatrixChange, MatrixFilters, MatrixGroupBy, MatrixToHost, MatrixView } from '../protocol';
 import { orphanCount, removeFromEveryProfileTargets } from '../core/inventoryQueries';
 import { buildViewModel, NO_FILTERS, type RowVm } from './render';
 import { crosshairFor, gridHitAt, paintCrosshair } from './crosshair';
@@ -23,18 +23,24 @@ let filters: MatrixFilters = NO_FILTERS;
 let groupBy: MatrixGroupBy = 'none';
 /** The count announced after a filter change, from the last rebuild of the matrix. */
 let shownCount: { shown: number; total: number } | undefined;
-let pending = new Set<string>(); // `${extId}|${profileId}`, echoed back by the host
-// Presentation-only "in flight" state set the instant the user acts, before the host's 'pending'
-// round-trip lands — never shows a target state early (not optimistic UI), only a working state.
-// Keys are `${extId}|${profileId}` for a single-cell toggle, or `${extId}|*` for a card bulk
-// action (Install in every profile / Remove from every profile) whose per-cell targets are
-// computed host-side and only become known once the user confirms the resulting modal. Cleared
-// wholesale whenever a fresh 'inventory' message arrives (mirrors the `pending` reset below);
-// the `${extId}|*` keys are additionally cleared on 'orphans'/'cleanupResult' since those don't
-// imply an inventory refresh on their own. This also covers the modal-cancel path for free:
-// cancelling triggers a host-side refresh, which pushes a fresh 'inventory', which clears
-// localPending, which reverts the cell/button to its normal look — no timers needed.
-let localPending = new Set<string>();
+// Presentation only. A request owns its controls from click through queueing, confirmation,
+// execution and refresh. Only the host can settle it, including on cancellation or failure.
+const pending = new Map<string, MatrixChange>();
+
+function requestChange(change: MatrixChange): void {
+  const requestId = crypto.randomUUID();
+  pending.set(requestId, change);
+  renderContent();
+  post({ ...change, requestId });
+}
+
+function cellPending(extId: string, profileId: string): boolean {
+  for (const change of pending.values()) {
+    if (change.extId === extId && (change.type !== 'toggleCell' || change.profileId === profileId)) return true;
+  }
+  return false;
+}
+
 let orphans: OrphanInfo[] | undefined; // non-undefined = cleanup view open
 let checked = new Set<string>(); // folderNames selected for cleanup
 let cleanupWarning = '';
@@ -44,7 +50,7 @@ const app = document.getElementById('app') as HTMLDivElement;
 // --- Persistent skeleton, built exactly once -----------------------------------------------
 // The filter <input> must never be removed or recreated after startup: rebuilding the toolbar
 // on every render (the previous design) stole keyboard focus/caret on every keystroke, and
-// again on every host push ('pending', 'inventory', ...) that landed mid-typing. Everything
+// again on every host push ('changeSettled', 'inventory', ...) that landed mid-typing. Everything
 // that changes over time — the matrix table, the cleanup checklist, warning banners — lives
 // inside `contentEl`, which is freely torn down and rebuilt. Toolbar controls instead update
 // in place: chip classes are toggled, the orphan-review button's label/visibility is updated,
@@ -147,7 +153,7 @@ app.append(toolbar, filterControls.panel, legend.panel, filterControls.chips, re
 // immediately on keyboard focus of an extension's name. It carries the per-row bulk actions that
 // used to live inline in the row, plus read-only detail (publisher, description, install
 // metadata) sourced directly from the live `inventory`. The shared target rule controls whether
-// Remove is offered; the host still recomputes targets and owns mutations and pending state.
+// Remove is offered; the host still recomputes targets and owns mutations and signals completion.
 const card = el('div', 'ext-card');
 card.hidden = true;
 card.setAttribute('role', 'group');
@@ -234,7 +240,7 @@ function rebuildCard(row: RowVm): void {
 /**
  * Called after every content rebuild: an open card's anchor element was just discarded with the
  * old table. Rather than closing the card on each unrelated refresh (watcher-driven inventory
- * pushes land often, and 'pending' pushes must update the card's disabled buttons live),
+ * pushes land often, and change settlements must update the card's disabled buttons live),
  * re-anchor it to the extension's re-created name element and rebuild its contents from the new
  * inventory. Hidden only when the extension no longer exists or its row is no longer rendered
  * (e.g. filtered out).
@@ -323,39 +329,28 @@ function buildCardContent(ext: RowVm): void {
     return;
   }
 
-  // Host-echoed per-cell pending plus this extension's local (not-yet-echoed) keys — the same
-  // `${ext.id}|` prefix check covers both a single toggled cell and the `${ext.id}|*` bulk key.
-  const bulkKey = `${ext.id}|*`;
-  const rowPending = [...pending, ...localPending].some((key) => key.startsWith(`${ext.id}|`));
-  const bulkInFlight = localPending.has(bulkKey);
+  const rowChanges = [...pending.values()].filter((change) => change.extId === ext.id);
+  const rowPending = rowChanges.length > 0;
+  const bulkInFlight = rowChanges.some((change) => change.type !== 'toggleCell');
   const actions = el('div', 'ext-card-actions');
   if (!ext.applyToAllProfiles) {
     const installAllBtn = el('button', 'row-action', 'Install in every profile') as HTMLButtonElement;
     installAllBtn.dataset['action'] = 'install-in-every-profile';
     installAllBtn.title =
-      "Installs separately into each profile via the VS Code CLI. Unlike an extension applied to all profiles, profiles created later will not get it.";
+      "Installs separately in eligible existing profiles where the extension is missing. " +
+      "Leaves Apply Extension to all Profiles unchanged. New profiles can inherit the extension from Default.";
     installAllBtn.disabled = rowPending;
     installAllBtn.classList.toggle('in-flight', bulkInFlight);
-    installAllBtn.addEventListener('click', () => {
-      // Immediate local feedback: the modal that decides real targets hasn't run yet, so only
-      // the clicked control itself gets an in-flight look — cells wait for the host's echoes.
-      localPending.add(bulkKey);
-      renderContent();
-      post({ type: 'installInEveryProfile', extId: ext.id });
-    });
+    installAllBtn.addEventListener('click', () => requestChange({ type: 'installInEveryProfile', extId: ext.id }));
     actions.append(installAllBtn);
 
     if (inventory && removeFromEveryProfileTargets(inventory, ext.id).length > 0) {
       const removeAllBtn = el('button', 'row-action', 'Remove from every profile') as HTMLButtonElement;
       removeAllBtn.dataset['action'] = 'remove-from-every-profile';
-      removeAllBtn.title = 'Uninstall from every profile where it is directly installed.';
+      removeAllBtn.title = 'Uninstall from every eligible profile where the extension is directly installed.';
       removeAllBtn.disabled = rowPending;
       removeAllBtn.classList.toggle('in-flight', bulkInFlight);
-      removeAllBtn.addEventListener('click', () => {
-        localPending.add(bulkKey);
-        renderContent();
-        post({ type: 'removeFromEveryProfile', extId: ext.id });
-      });
+      removeAllBtn.addEventListener('click', () => requestChange({ type: 'removeFromEveryProfile', extId: ext.id }));
       actions.append(removeAllBtn);
     }
   }
@@ -370,11 +365,7 @@ function buildCardContent(ext: RowVm): void {
       'Uses an undocumented VS Code command after confirmation, then verifies the saved state.';
     experimentalBtn.disabled = rowPending;
     experimentalBtn.classList.toggle('in-flight', bulkInFlight);
-    experimentalBtn.addEventListener('click', () => {
-      localPending.add(bulkKey);
-      renderContent();
-      post({ type: 'applyToAllProfiles', extId: ext.id });
-    });
+    experimentalBtn.addEventListener('click', () => requestChange({ type: 'applyToAllProfiles', extId: ext.id }));
     actions.append(experimentalBtn);
   }
 
@@ -503,8 +494,6 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
       experimentalApplyToAllProfilesIds = new Set(
         m.experimentalApplyToAllProfiles?.eligibleExtensionIds ?? [],
       );
-      pending = new Set();
-      localPending = new Set();
       if (orphans !== undefined) {
         // The cleanup view's snapshot is now stale (inventory changed under it) — ask the
         // host for a fresh orphan list instead of leaving the old one on screen.
@@ -512,9 +501,8 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
       }
       render();
       return;
-    case 'pending':
-      pending.add(`${m.extId}|${m.profileId}`);
-      render();
+    case 'changeSettled':
+      if (pending.delete(m.requestId) && orphans === undefined) renderContent();
       return;
     case 'viewState':
       // A newly opened panel returns to the session's last view. Nothing is announced or sent
@@ -536,7 +524,6 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
       const freshNames = new Set(m.orphans.flatMap((o) => o.folders.map((f) => f.folderName)));
       orphans = m.orphans;
       checked = enteringFromMatrix ? new Set() : new Set([...checked].filter((name) => freshNames.has(name)));
-      clearLocalBulkPending();
       render();
       return;
     }
@@ -546,7 +533,6 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
       cleanupWarning = failed.length > 0
         ? `Could not remove: ${failed.map((f) => `${f.folderName} (${f.error ?? '?'})`).join(', ')}`
         : '';
-      clearLocalBulkPending();
       render();
       return;
     }
@@ -559,14 +545,6 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
 
 function post(m: MatrixToHost): void {
   vscode.postMessage(m);
-}
-
-/** Drops only the `${extId}|*` bulk-action in-flight markers, leaving any single-cell
- * `${extId}|${profileId}` keys alone (those clear on the next 'inventory' instead). */
-function clearLocalBulkPending(): void {
-  for (const key of localPending) {
-    if (key.endsWith('|*')) localPending.delete(key);
-  }
 }
 
 /** Host-pushed messages update the toolbar in place (labels/classes only — the filter input
@@ -686,19 +664,9 @@ function buildContent(): void {
   contentEl.append(
     renderMatrixTable(vm, {
       icon: extIcon,
-      isPending: (extId, profileId) => {
-        const key = `${extId}|${profileId}`;
-        return pending.has(key) || localPending.has(key);
-      },
+      isPending: cellPending,
       attachHoverCard,
-      toggleCell: (extId, profileId, install) => {
-        // Immediate "working" feedback, not optimistic UI: the box already reflects the user's
-        // click, but the cell renders as pending (spinner and tint), not the new checked state,
-        // the moment renderContent() below rebuilds it.
-        localPending.add(`${extId}|${profileId}`);
-        renderContent();
-        post({ type: 'toggleCell', extId, profileId, install });
-      },
+      toggleCell: (extId, profileId, install) => requestChange({ type: 'toggleCell', extId, profileId, install }),
       showApplyToAllProfilesGuide: (extId) => post({ type: 'showApplyToAllProfilesGuide', extId }),
       showWorkspaceEnablementGuide: (extId) => post({ type: 'showWorkspaceEnablementGuide', extId }),
     }, groups),

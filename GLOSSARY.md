@@ -41,7 +41,7 @@ Where an installed extension came from, read from its `metadata.source`: Marketp
 _Avoid_: origin, provenance
 
 **Install in every profile**:
-A Personas bulk operation that installs an extension separately into each profile; distinct from an extension being applied to all profiles.
+A Personas bulk operation that installs an extension separately in each eligible existing profile where it is missing. It leaves VS Code's **Apply Extension to all Profiles** setting unchanged. Future profiles can inherit the extension from Default.
 _Avoid_: install everywhere, install in all profiles
 
 ### Current workspace

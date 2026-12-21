@@ -12,7 +12,7 @@ import {
 import { CleanupService } from '../../src/core/cleanup';
 import { MatrixActions } from '../../src/core/matrixActions';
 import { WorkspaceInventoryService } from '../../src/core/workspace';
-import { disabledProfileIds, withoutAgentsWindowProfile } from '../../src/core/inventoryQueries';
+import { withoutAgentsWindowProfile } from '../../src/core/inventoryQueries';
 import type { ResolvedPaths } from '../../src/core/paths';
 import type { ManifestEntry, RawProfile } from '../../src/core/parsers';
 import type { Inventory, Profile } from '../../src/core/types';
@@ -790,7 +790,10 @@ describe('InventoryService', () => {
     expect(inventory.applicationScopeStateKnown).toBe(false);
     expect(inventory.warnings).toHaveLength(1);
     expect(inventory.warnings[0]?.file).toBe(source === 'registry' ? 'globalStorage/storage.json' : 'profiles/aaa/extensions.json');
-    expect(disabledProfileIds(inventory).size).toBe(0);
+    // A partial list suppresses orphan evidence but leaves the known profiles actionable.
+    expect(inventory.warnings[0]?.affectedProfileIds).toEqual([]);
+    expect(installInEveryProfileTargets(inventory, 'pub.alpha').map((p) => p.id)).toEqual(['aaa']);
+    expect(removeFromEveryProfileTargets(inventory, 'pub.alpha').map((p) => p.id)).toEqual(['default']);
     const workspace = await workspaceService().getWorkspaceInventory(snapshot);
     expect(workspace?.activeProfileName).toBe('Work');
     expect(workspace?.extensions[0]?.installedInActiveProfile).toBe('unknown');
@@ -811,6 +814,7 @@ describe('InventoryService', () => {
       const trashed: string[] = [];
       const results: { folderName: string; ok: boolean }[] = [];
       const actions = new MatrixActions({
+        readInventory: () => service.getInventory(),
         mutations: { install: async () => {}, uninstall: async () => {} },
         cleanup: new CleanupService(async (p) => { trashed.push(p); }, () => service.getInventory()),
         ui: {
@@ -827,7 +831,6 @@ describe('InventoryService', () => {
             return true;
           },
           inform: () => {},
-          markPending: () => {},
           showCleanupResult: (items) => results.push(...items),
         },
         refresh: async () => {},

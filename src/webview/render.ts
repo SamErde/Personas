@@ -3,9 +3,10 @@ import {
   profileLabel,
   profileName,
   profileWarnings,
-  type ProfileWarnings,
+  profileCell,
+  type ProfileCell as CellVm,
 } from '../core/inventoryQueries';
-import type { ExtensionRecord, Inventory, Profile, WorkspaceExtensionStatus, WorkspaceInventory } from '../core/types';
+import type { ExtensionRecord, Inventory, WorkspaceExtensionStatus, WorkspaceInventory } from '../core/types';
 import type { FilterDimension, MatrixFilters } from '../protocol';
 
 /** The value a row matches in a dimension when it has no data for it. */
@@ -63,31 +64,7 @@ function matchesDimensions(values: ReturnType<typeof dimensionValues>, filters: 
   );
 }
 
-/** What is known about an extension's install in one profile. Unknown means the profile's list,
- * or the Default list it uses, could not be read. */
-export type InstallState = 'installed' | 'notInstalled' | 'unknown';
-
-/** Why a cell cannot install or uninstall. */
-export type ReadOnlyReason =
-  /** The row exists only in the current workspace, so no profile action applies. */
-  | 'workspaceOnly'
-  /** The profile uses the Default profile's extensions instead of its own. */
-  | 'inheritsDefault'
-  /** The profile's extension list could not be read. */
-  | 'unreadable'
-  /** The code CLI cannot tell this profile apart by name. */
-  | 'duplicateName'
-  /** VS Code's profile registry could not be read, so no change is safe to target. */
-  | 'profileRegistry'
-  /** VS Code applies the extension to every profile; only VS Code can change that. */
-  | 'appliedToAllProfiles';
-
-export interface CellVm {
-  profileId: string;
-  install: InstallState;
-  /** The reason is absent when the cell is a writable checkbox. */
-  readOnlyReason?: ReadOnlyReason;
-}
+export type { ProfileCell as CellVm, InstallState, ReadOnlyReason } from '../core/inventoryQueries';
 
 export interface WorkspaceCellVm {
   state: WorkspaceExtensionStatus['state'];
@@ -226,7 +203,7 @@ export function buildViewModel(
       applyToAllProfiles,
       orphaned,
       profileBacked,
-      cells: inv.profiles.map((profile) => toCell(profile, extension, warned)),
+      cells: inv.profiles.map((profile) => profileCell(profile, extension, warned)),
       ...(workspaceStatus ? { workspaceCell: toWorkspaceCell(workspaceStatus) } : {}),
       ...(extension?.description ?? workspaceStatus?.description
         ? { description: extension?.description ?? workspaceStatus?.description }
@@ -333,29 +310,6 @@ function withSharedLabelsTold(options: FacetOption[]): FacetOption[] {
   const uses = new Map<string, number>();
   for (const { label } of options) uses.set(label, (uses.get(label) ?? 0) + 1);
   return options.map((o) => (o.value !== UNKNOWN_VALUE && (uses.get(o.label) ?? 0) > 1 ? { ...o, detail: o.value } : o));
-}
-
-/** Works out what is known about one cell's install, separately from whether the cell can act.
- * Checks run from the reason that holds for the whole row to the reasons tied to one profile. */
-function toCell(profile: Profile, extension: ExtensionRecord | undefined, warned: ProfileWarnings): CellVm {
-  const cell = (install: InstallState, readOnlyReason?: ReadOnlyReason): CellVm => ({
-    profileId: profile.id,
-    install,
-    ...(readOnlyReason ? { readOnlyReason } : {}),
-  });
-  if (!extension) return cell('notInstalled', 'workspaceOnly');
-  // VS Code applies these extensions to every profile, whichever manifest carried the flag.
-  if (extension.applyToAllProfiles) return cell('installed', 'appliedToAllProfiles');
-  const install: InstallState = warned.unreadable.has(profile.id)
-    ? 'unknown'
-    : extension.installedIn.includes(profile.id)
-      ? 'installed'
-      : 'notInstalled';
-  if (profile.inheritsDefaultExtensions) return cell(install, 'inheritsDefault');
-  if (warned.unreadable.has(profile.id)) return cell(install, 'unreadable');
-  if (warned.profileRegistry.has(profile.id)) return cell(install, 'profileRegistry');
-  if (warned.duplicateName.has(profile.id)) return cell(install, 'duplicateName');
-  return cell(install);
 }
 
 function toWorkspaceCell(status: WorkspaceExtensionStatus): WorkspaceCellVm {
