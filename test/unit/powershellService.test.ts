@@ -274,6 +274,81 @@ describe('cached Windows registry fallback', () => {
     expect(service.snapshot.editions[0]?.failedProbeIds).toEqual(['other']);
   });
 
+  it('carries explicit retries across a watcher before deferred settlement', async () => {
+    const probe = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue(verified);
+    const {service} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const explicit = await service.refresh(runtimeAllowed, true);
+    const watcher = await service.refresh(runtimeAllowed);
+    await Promise.all([explicit.settled, watcher.settled]);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(service.snapshot.editions[0]?.userDirectory).toBe(verified.userDirectory);
+  });
+
+  it.each(['watcher', 'opt-out', 'removed'])('handles queued explicit retries after %s', async change => {
+    const installations = ['first', 'second', 'third'].map(id =>
+      installation(id, `C:\\${id}\\pwsh.exe`, `C:\\${id}`));
+    const held = new Deferred<typeof verified>();
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe, installations);
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockClear().mockReturnValueOnce(held.promise).mockReturnValueOnce(held.promise);
+    const explicit = await service.refresh(runtimeAllowed, true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    if (change === 'removed') discover.mockResolvedValueOnce([pwsh(installations.slice(0, 2))]);
+    if (change === 'opt-out') service.setRuntimeDiscoveryAllowed(false);
+    const watcher = await service.refresh(runtimeAllowed);
+    held.reject(new Error('still blocked'));
+    await Promise.all([explicit.settled, watcher.settled]);
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(
+      change === 'watcher' ? ['first', 'second', 'third'] : ['first', 'second'],
+    );
+  });
+
+  it.each([true, false])('keeps only eligible explicit retries across Windows PowerShell toggles (included: %s)', async included => {
+    const editions: EditionInfo[] = [pwsh([known]), {
+      edition:'Windows PowerShell', installations:[installation('windows', 'C:\\Windows\\powershell.exe', 'C:\\Windows')],
+    }];
+    const pending = new Deferred<EditionInfo[]>();
+    const discover = vi.fn().mockResolvedValue(editions);
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const service = new PowerShellService(discover, probe, 'win32', undefined, async () => 'D:\\Documents');
+    await (await service.refresh(runtimeAllowed)).settled;
+    probe.mockClear();
+    discover.mockReturnValueOnce(pending.promise);
+    const explicit = service.refresh({...runtimeAllowed, includeWindowsPowerShell:included}, true);
+    service.setWindowsPowerShellIncluded(false);
+    const watcher = await service.refresh(runtimeAllowed);
+    pending.resolve(included ? editions : editions.slice(0, 1));
+    await Promise.all([(await explicit).settled, watcher.settled]);
+    expect(probe.mock.calls.map(([item]) => item.id)).toEqual(['pwsh']);
+  });
+
+  it('ignores stale discovery results when pruning retries after a settings change', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    const pending = new Deferred<EditionInfo[]>();
+    discover.mockReturnValueOnce(pending.promise);
+    const explicit = service.refresh(runtimeAllowed, true);
+    service.setWindowsPowerShellIncluded(false);
+    pending.resolve([]);
+    await (await explicit).settled;
+    await (await service.refresh({...runtimeAllowed, includeWindowsPowerShell:false})).settled;
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not revive an explicit retry after discovery failed', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('blocked'));
+    const {service, discover} = windows(probe);
+    await (await service.refresh(runtimeAllowed)).settled;
+    discover.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(service.refresh(runtimeAllowed, true)).rejects.toThrow('unavailable');
+    await (await service.refresh(runtimeAllowed)).settled;
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
   it('joins a pending explicit retry when a watcher sees a complete edition', async () => {
     const other = installation('other', 'C:\\Other\\pwsh.exe', 'C:\\Other');
     const result = new Deferred<typeof verified>();
