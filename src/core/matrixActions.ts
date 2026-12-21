@@ -96,13 +96,15 @@ export class MatrixActions {
 
   async cleanup(inv: Inventory | undefined, folderNames: string[]): Promise<void> {
     if (!inv || folderNames.length === 0) return this.deps.refresh();
-    // Defense in depth: only ever target folders of orphaned extensions, even though the webview
-    // only offers orphan folders — deleteFolders itself performs no orphan verification.
+    // Confirm only host-known orphans. Cleanup resolves their paths again after the prompt.
     const requested = new Set(folderNames);
     const targets = inv.extensions
       .filter((e) => e.orphaned)
-      .flatMap((e) => e.versions)
-      .filter((v) => requested.has(v.folderName));
+      .flatMap((e) =>
+        e.versions
+          .filter((v) => requested.has(v.folderName))
+          .map((v) => ({ extensionId: e.id, folderName: v.folderName })),
+      );
     if (targets.length === 0) {
       this.deps.ui.inform('None of the selected folders belong to an orphaned extension any more.');
       return this.deps.refresh();

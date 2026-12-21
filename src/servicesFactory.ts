@@ -67,12 +67,8 @@ async function buildServices(context: vscode.ExtensionContext): Promise<Services
     try {
       return await fsp.readFile(p, 'utf8');
     } catch (e) {
-      // ENOENT (does not exist) degrades to the usual "missing file" handling. Any other
-      // error (EPERM/EACCES on a locked storage.json or global extensions.json, etc.) must
-      // not be conflated with "missing" — that would silently disable orphan suppression for
-      // data InventoryService can no longer see, the exact false-orphan class the inventory
-      // design guards against. Surface it as an Error so getInventory degrades it like a
-      // parse failure instead.
+      // InventoryService decides which files can be absent. Preserve every other read error
+      // so inaccessible manifests never count as empty.
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       return asError(e);
     }
@@ -92,7 +88,6 @@ async function buildServices(context: vscode.ExtensionContext): Promise<Services
 
   const inventory = new InventoryService(paths, io);
   const workspaceIo: WorkspaceInventoryIo = {
-    readFile,
     readCandidateFile: readBoundedWorkspaceFile,
     listEntries: (p) => listBoundedWorkspaceEntries(p, MAX_WORKSPACE_EXTENSION_ENTRIES_PER_ROOT),
     getDescriptor: () =>
@@ -119,14 +114,15 @@ async function buildServices(context: vscode.ExtensionContext): Promise<Services
           : {}),
       })),
   };
-  const workspace = new WorkspaceInventoryService(paths.storageJson, workspaceIo, vscode.env.language);
+  const workspace = new WorkspaceInventoryService(workspaceIo, vscode.env.language);
   const mutations = new MutationService({
     cliPath,
     extraArgs: ['--user-data-dir', paths.userDataDir, '--extensions-dir', paths.extensionsDir],
     run: createCliRunner({ platform, timeoutMs: CODE_CLI_TIMEOUT_MS }),
   });
-  const cleanup = new CleanupService((fsPath) =>
-    Promise.resolve(vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive: true, useTrash: true })),
+  const cleanup = new CleanupService(
+    (fsPath) => Promise.resolve(vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive: true, useTrash: true })),
+    () => inventory.getInventory(),
   );
   const runtimeExtensions = (): RuntimeExtensionCandidate[] =>
     vscode.extensions.all.map(toRuntimeExtensionCandidate);

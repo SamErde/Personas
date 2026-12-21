@@ -63,7 +63,7 @@ vi.mock('vscode', () => ({
 const context = { extensionUri: { fsPath: '/personas' } } as never;
 const services = {
   paths: { extensionsDir: '/extensions' },
-  inventory: { getInventory: async () => inv },
+  inventory: { getInventorySnapshot: async () => ({ inventory: inv, storage: '{}' }) },
   workspace: { getWorkspaceInventory: async () => undefined },
   mutations: {},
   cleanup: {},
@@ -118,7 +118,7 @@ describe('view state across closing and reopening the panel', () => {
   it('is kept at once, even while the closing panel is still reading the inventory', async () => {
     let finishRead: () => void = () => undefined;
     const slowRead = new Promise<void>((resolve) => (finishRead = resolve));
-    const slow = { ...services, inventory: { getInventory: async () => (await slowRead, inv) } } as unknown as Services;
+    const slow = { ...services, inventory: { getInventorySnapshot: async () => (await slowRead, { inventory: inv, storage: '{}' }) } } as unknown as Services;
     const state = { filters: { ...NO_FILTERS, view: 'appliedToAllProfiles' as const }, groupBy: 'name' as const };
 
     const posted = await reopenAfter(slow, (first) => {

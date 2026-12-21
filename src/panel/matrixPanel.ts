@@ -111,8 +111,9 @@ export class MatrixPanel {
 
   private async performRefresh(): Promise<void> {
     if (!this.services) return; // unsupported mode — nothing to read; see onMessage's guard.
-    const inventory = await this.services.inventory.getInventory();
-    const workspace = await this.services.workspace.getWorkspaceInventory(inventory);
+    const snapshot = await this.services.inventory.getInventorySnapshot();
+    const { inventory } = snapshot;
+    const workspace = await this.services.workspace.getWorkspaceInventory(snapshot);
     const experimentalApplyToAllProfiles =
       await this.services.experimentalApplyToAllProfiles.availability(inventory);
     const icons: Record<string, string> = {};

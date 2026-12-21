@@ -37,7 +37,7 @@ let pending = new Set<string>(); // `${extId}|${profileId}`, echoed back by the 
 let localPending = new Set<string>();
 let orphans: OrphanInfo[] | undefined; // non-undefined = cleanup view open
 let checked = new Set<string>(); // folderNames selected for cleanup
-let banner = '';
+let cleanupWarning = '';
 
 const app = document.getElementById('app') as HTMLDivElement;
 
@@ -543,7 +543,9 @@ window.addEventListener('message', (event: MessageEvent<HostToMatrix>) => {
     case 'cleanupResult': {
       const failed = m.results.filter((r) => !r.ok);
       orphans = undefined;
-      if (failed.length > 0) alertBanner(`Could not remove: ${failed.map((f) => `${f.folderName} (${f.error ?? '?'})`).join(', ')}`);
+      cleanupWarning = failed.length > 0
+        ? `Could not remove: ${failed.map((f) => `${f.folderName} (${f.error ?? '?'})`).join(', ')}`
+        : '';
       clearLocalBulkPending();
       render();
       return;
@@ -565,10 +567,6 @@ function clearLocalBulkPending(): void {
   for (const key of localPending) {
     if (key.endsWith('|*')) localPending.delete(key);
   }
-}
-
-function alertBanner(text: string): void {
-  banner = text;
 }
 
 /** Host-pushed messages update the toolbar in place (labels/classes only — the filter input
@@ -651,6 +649,17 @@ function buildContent(): void {
     contentEl.append(el('div', '', 'Loading…'));
     return;
   }
+  // The automatic refresh and any queued orphan list can arrive immediately after cleanup.
+  if (cleanupWarning) {
+    const warning = el('div', 'warning', cleanupWarning);
+    const dismiss = el('button', 'chip', 'Dismiss');
+    dismiss.addEventListener('click', () => {
+      cleanupWarning = '';
+      warning.remove();
+    });
+    warning.append(' ', dismiss);
+    contentEl.append(warning);
+  }
   if (orphans !== undefined) {
     renderedRows = [];
     hideCard(); // the cleanup view has no extension names to anchor a card to
@@ -672,10 +681,6 @@ function buildContent(): void {
   }
   for (const warning of vm.workspaceWarnings) {
     contentEl.append(el('div', 'warning workspace-warning', `⚠ Current workspace: ${warning}`));
-  }
-  if (banner) {
-    contentEl.append(el('div', 'warning', banner));
-    banner = '';
   }
 
   contentEl.append(
@@ -759,7 +764,7 @@ function renderCleanup(list: OrphanInfo[]): void {
   contentEl.append(
     back,
     el('h2', '', 'Orphaned extensions'),
-    el('p', '', 'On disk but referenced by no profile. Selected folders are moved to the Recycle Bin/Trash after confirmation.'),
+    el('p', '', 'No profile uses these extensions. After you confirm, Personas checks again before moving your selected folders to the Recycle Bin/Trash.'),
   );
 
   // Created before the rows so each checkbox's change handler can keep its disabled state in
