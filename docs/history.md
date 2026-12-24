@@ -139,7 +139,7 @@ highlights:
 - **v1.5.0** (2026-11-26):
   - each Home section loads once per show (**PR #153**);
   - Home split into separate VS Code Profiles and PowerShell Profiles views (**PR #155**);
-  - a read-only Git Configuration view, stage 1 of Git personas (**PR #156**);
+  - a read-only Git Configuration view (**PR #156**);
   - Home settings, with PowerShell runtime discovery off by default at that release
     (superseded in v1.6.0 by **#179**);
   - default view sizes, a settings gear, and PowerShell help in a dialog (**PR #161**).
@@ -150,6 +150,17 @@ highlights:
 - **VS Code profile management retired** (2026-12-07): Creating, deleting, and renaming VS Code
   profiles from Personas was removed from the roadmap and #164. VS Code's Profiles editor already
   handles those actions; Personas continues to show profiles and manage their extensions.
+- **Git personas retired** (2026-12-24): Saving named Git identities and applying them to
+  repositories was removed from the roadmap, and #162 was closed. Two parts of that plan had
+  shipped and stay: the read-only Git Configuration view (1.5.0, **PR #156**) and its warnings
+  when an environment variable or role-specific config key supplies the author or committer
+  identity (1.8.0, **PR #212**). The rest is not planned: the synced catalog, repo bindings, the
+  apply flow, a repository picker, links between VS Code profiles and Git identities, a persona
+  editor, managed `includeIf` rules, signing and credential policies, and remote windows other
+  than WSL 2. Git configuration stays read-only; the view shows which identity is in effect and
+  opens each config file that exists for you to edit. ADR-0002 is withdrawn, and the design in
+  `docs/design/2026-07-09-git-identity-personas-design.md` is withdrawn except for what shipped.
+  Research into a read-only Git Configuration view in WSL 2 Remote windows is tracked in #236.
 
 ## Renamed identifiers
 

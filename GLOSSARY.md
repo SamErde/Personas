@@ -1,18 +1,14 @@
 # Personas
 
-Personas manages one developer's identity setup across their tools: which extensions each VS Code profile carries, which PowerShell profile scripts run, and which Git identity each repository commits with. Git identity is read-only today (stage 1 of Git personas); saving and applying Git personas is planned.
+Personas manages one developer's identity setup across their tools: which extensions each VS Code profile carries and which PowerShell profile scripts run. It also shows which Git identity is in effect for the current repository, and never changes it.
 
 ## Language
 
 ### Personas
 
 **Persona**:
-One person's identity setup across their tools, made up of tool-specific parts such as a Git persona.
-_Avoid_: using "persona" for a VS Code profile
-
-**Git persona**:
-A saved, named Git commit identity consisting of a display name, a Git `user.name`, and a `user.email`. Saving Git personas is planned (ADR-0002, #162). The Git Configuration view is stage 1.
-_Avoid_: identity profile, Git profile
+One person's identity setup across their tools, made up of tool-specific parts such as the Git identity in effect.
+_Avoid_: using "persona" for a VS Code profile; Git persona, identity profile, Git profile (Personas has no saved, named Git identities; see ADR-0002)
 
 ### VS Code profiles and extensions
 

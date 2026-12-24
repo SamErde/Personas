@@ -6,12 +6,11 @@
 
 Personas reads each tool's state directly (VS Code's profile registry and per-profile
 extension lists on disk; Git config), but changes that state only through the tool's own
-official CLI: `code` for VS Code profiles and extensions, and `git config --local` for a
-repository's Git identity.
+official CLI: `code` for VS Code profiles and extensions.
 
-Today Personas only reads Git configuration: the Git Configuration view, stage 1 of Git
-personas, never writes it. The `git config --local` path applies when a later stage applies
-a Git persona to a repository (see ADR-0002 and
+Personas only reads Git configuration. The Git Configuration view never writes it, and no
+Git write path is planned: an earlier plan to apply saved Git identities with
+`git config --local` was withdrawn (see ADR-0002 and
 [#162](https://github.com/SamErde/Personas/issues/162)).
 
 Exceptions:
@@ -40,7 +39,8 @@ the reads are in `docs/spikes/findings.md`.
 
 ## Consequences
 
-- Personas never writes `storage.json`, any `extensions.json`, or a Git config file directly.
+- Personas never writes `storage.json` or any `extensions.json` directly, and never writes Git
+  configuration at all.
   Opening a Git config file in the VS Code editor for the user to edit and save is not a write
   by Personas.
 - Outside the exceptions above, a change that no official CLI supports ships as a guided hand-off

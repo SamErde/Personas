@@ -1,8 +1,12 @@
 # ADR-0002: Sync the Git persona catalog; keep repo bindings local
 
-**Status:** Accepted, not yet implemented. Stage 1 of Git personas, the read-only Git
-Configuration view, shipped in 1.5.0 without a catalog or bindings. The later stages that
-this decision governs are tracked in [#162](https://github.com/SamErde/Personas/issues/162).
+**Status:** Withdrawn (2026-12-24); never implemented.
+
+Personas keeps Git configuration read-only, so there is no catalog of Git personas to sync and
+there are no repo bindings to store. The read-only Git Configuration view shipped in 1.5.0
+without either. The decision to stop is recorded in
+[#162](https://github.com/SamErde/Personas/issues/162) and `docs/history.md`. The text below is
+kept as the record of what was decided at the time; do not implement it.
 
 ## Decision
 

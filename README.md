@@ -38,7 +38,7 @@ If you keep separate setups for work, clients, open source, or teaching, each on
 - The configured `user.name` and `user.email` for the current repository, the file each one comes from, and warnings when Git uses a different source for the author or committer.
 - The system, global, local, and worktree config files, with every `include` and `includeIf` file and whether it applies here.
 - **Show Effective Git Configuration** lists every value in the order Git reads it.
-- This view is read-only, and it is the first stage of Git personas. Saving and applying named Git identities is planned; see the [roadmap](docs/roadmap.md).
+- This view is read-only. Personas never writes Git configuration.
 
 <img src="docs/images/sidebar.png" alt="The Personas sidebar with the VS Code Profiles, PowerShell Profiles, and Git Configuration views" width="360" />
 

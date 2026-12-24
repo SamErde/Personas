@@ -175,7 +175,7 @@ not search PATH or custom installation folders.
 
 ## Git Configuration
 
-The Git Configuration view answers one question: which Git configuration is in effect here, and where does it come from? It is the first stage of Git personas; saving and applying named identities is [planned](roadmap.md).
+The Git Configuration view answers one question: which Git configuration is in effect here, and where does it come from? The view is read-only.
 
 - **Current repository.** This is the repository that contains the file in the active editor, or else the first workspace folder. Its name appears in the view's title.
 - **Recovering from a read error.** If Git identifies the repository but can't list its configuration, the visible view watches the repository's shared `config` file and the current worktree's `config.worktree` and `HEAD`. A change refreshes the view and any open **Effective Git Configuration** document. Use **Refresh Git Configuration** if Git couldn't identify the repository or you repaired a file outside those locations.
