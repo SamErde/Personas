@@ -8,10 +8,6 @@ This is what's planned for Personas. Each area links to its tracking issue, wher
 
 Saving and applying named Git identities is no longer planned; see the [project history](history.md).
 
-## Extension Matrix and cleanup ([#164](https://github.com/SamErde/Personas/issues/164))
-
-- Cleaning up stale profile folders and old versions of installed extensions.
-
 ## Waiting on VS Code
 
 - A supported, idempotent API for reading and changing **Apply Extension to all Profiles** is

@@ -150,6 +150,13 @@ highlights:
 - **VS Code profile management retired** (2026-12-07): Creating, deleting, and renaming VS Code
   profiles from Personas was removed from the roadmap and #164. VS Code's Profiles editor already
   handles those actions; Personas continues to show profiles and manage their extensions.
+- **#164 cleanup items closed** (2026-12-24): The last two deferred v1 items, cleaning up stale
+  profile folders and pruning outdated duplicate extension versions, were closed without new code.
+  A probe on VS Code 1.101.0 and 1.151.1 showed that VS Code deletes unregistered profile folders
+  when its window starts (except under `builtin/` on newer versions), and marks versions no profile
+  lists for removal and deletes them at the same or a later start. Personas doesn't remove older versions that a
+  profile still lists, because that would break the profile. Evidence is in
+  `docs/spikes/findings.md` (VS Code's startup cleanup).
 - **Git personas retired** (2026-12-24): Saving named Git identities and applying them to
   repositories was removed from the roadmap, and #162 was closed. Two parts of that plan had
   shipped and stay: the read-only Git Configuration view (1.5.0, **PR #156**) and its warnings
@@ -183,7 +190,7 @@ places shown, and the originals remain available at the last commit that contain
 
 | Document | Where its content went |
 | --- | --- |
-| [v1 implementation plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/superpowers/plans/2026-07-03-visex-v1.md) | Facts in `docs/spikes/findings.md`; remaining deferred cleanup items in #164; the not-planned sets, baselines, sync, and Differences view decision in #165; the VS Code profile management decision above |
+| [v1 implementation plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/superpowers/plans/2026-07-03-visex-v1.md) | Facts in `docs/spikes/findings.md`; the deferred cleanup items, closed in #164 (see the decision above); the not-planned sets, baselines, sync, and Differences view decision in #165; the VS Code profile management decision above |
 | [Current workspace status plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-08-10-current-workspace-extension-status.md) and its [agent prompt](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-08-10-current-workspace-extension-status-prompt.md) | Boundaries in ADR-0003; open scenarios in #167 |
 | [Extension Matrix filters plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-11-15-extension-matrix-filters.md) | ADR-0004; install-source fact in `findings.md` |
 | [Home layout polish plan](https://github.com/SamErde/Personas/blob/7cfc5ac/docs/plans/2026-11-26-home-layout-polish.md) | `findings.md` (Home view layout, Opening Settings) |
