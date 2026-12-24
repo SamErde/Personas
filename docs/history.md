@@ -157,8 +157,8 @@ highlights:
   identity (1.8.0, **PR #212**). The rest is not planned: the synced catalog, repo bindings, the
   apply flow, a repository picker, links between VS Code profiles and Git identities, a persona
   editor, managed `includeIf` rules, signing and credential policies, and remote windows other
-  than WSL 2. Git configuration stays read-only; the view shows which identity is in effect and
-  opens each config file that exists for you to edit. ADR-0002 is withdrawn, and the design in
+  than WSL 2. Git configuration stays read-only; the view shows the configured identity and what
+  overrides it, and you edit the config files yourself. ADR-0002 is withdrawn, and the design in
   `docs/design/2026-07-09-git-identity-personas-design.md` is withdrawn except for what shipped.
   Research into a read-only Git Configuration view in WSL 2 Remote windows is tracked in #236.
 
