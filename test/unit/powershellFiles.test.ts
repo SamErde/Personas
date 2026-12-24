@@ -8,6 +8,20 @@ import type { ProfileLocation } from '../../src/powershell/profiles';
 vi.mock('node:fs/promises', {spy:true});
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await fs.rm(root, {recursive:true, force:true}); });
+/** Makes fs.access reject read checks for the given paths with EACCES. */
+function denyReadAccess(...denied: string[]) {
+  return vi.spyOn(fs, 'access').mockImplementation(async requested => {
+    if (denied.includes(String(requested))) throw Object.assign(new Error('access denied'), {code:'EACCES'});
+  });
+}
+/** Creates profile.ps1 as a link to private.ps1 in a fresh temporary folder. */
+async function linkedProfile(id: string) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
+  const target=path.join(root,'private.ps1'), file=path.join(root,'profile.ps1');
+  await fs.writeFile(target,'private'); await fs.symlink(target,file);
+  const location: ProfileLocation = {id,edition:'PowerShell 7',scope:'Current User',host:'Console',path:file,readOnly:false};
+  return {target, file, location};
+}
 it('creates an empty profile without overwriting a file that already exists', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
   const location: ProfileLocation = {id:'test', edition:'PowerShell 7', scope:'Current User', host:'Console', path:path.join(root,'nested','profile.ps1'), readOnly:false};
@@ -37,9 +51,7 @@ it('reports a direct profile file denied for reading as inaccessible', async () 
   const file = path.join(root, 'profile.ps1');
   await fs.writeFile(file, 'private');
   const location: ProfileLocation = {id:'denied', edition:'PowerShell 7', scope:'Current User', host:'Console', path:file, readOnly:false};
-  const access = vi.spyOn(fs, 'access').mockImplementation(async requested => {
-    if (requested === file) throw Object.assign(new Error('access denied'), {code:'EACCES'});
-  });
+  const access = denyReadAccess(file);
   try {
     const row = await inspectProfile(location);
     expect(row.state).toBe('inaccessible');
@@ -90,27 +102,20 @@ it.skipIf(!symlinksAvailable)('deletes only a link when a recoverable link-aware
 });
 
 it.skipIf(!symlinksAvailable)('reports a linked profile whose target is denied for reading as inaccessible', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
-  const target=path.join(root,'private.ps1'), file=path.join(root,'profile.ps1');
-  await fs.writeFile(target,'private'); await fs.symlink(target,file);
-  const location: ProfileLocation = {id:'denied-link',edition:'PowerShell 7',scope:'Current User',host:'Console',path:file,readOnly:false};
+  const {target, file, location} = await linkedProfile('denied-link');
   const resolved = await fs.realpath(target);
-  const access = vi.spyOn(fs, 'access').mockImplementation(async requested => {
-    if (requested === file || requested === resolved) throw Object.assign(new Error('access denied'), {code:'EACCES'});
-  });
+  const access = denyReadAccess(file, resolved);
   try {
     const row=await inspectProfile(location);
     expect(row.state).toBe('inaccessible');
     expect(row.target).toBe(resolved);
     expect(row.detail).toContain('access denied');
+    expect(access).toHaveBeenCalledWith(file, fs.constants.R_OK);
   } finally { access.mockRestore(); }
 });
 
 it.skipIf(!symlinksAvailable || process.platform === 'win32')('reports an unreadable linked target without losing the link destination', async (ctx) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
-  const target=path.join(root,'private.ps1'), file=path.join(root,'profile.ps1');
-  await fs.writeFile(target,'private'); await fs.symlink(target,file);
-  const location: ProfileLocation = {id:'private',edition:'PowerShell 7',scope:'Current User',host:'Console',path:file,readOnly:false};
+  const {target, location} = await linkedProfile('private');
   await fs.chmod(target,0);
   // A process that bypasses file read permission (root by default, through CAP_DAC_OVERRIDE or
   // CAP_DAC_READ_SEARCH) can still read a mode-0 file, so chmod 0 can't make the read fail there.
