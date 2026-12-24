@@ -128,8 +128,8 @@ An older version folder of an extension that some profile still uses is not an o
 
 - It keeps a version while any profile lists it.
 - When the last profile drops a version, VS Code marks it obsolete and Personas stops showing it. If that happened while VS Code was closed, VS Code marks it the next time it starts.
-- It deletes a marked folder when it starts, if VS Code installed it. A folder copied in by hand stays marked and hidden.
-- It deletes leftover profile folders, apart from its own `builtin` folder, when its window starts. Personas has no cleanup of its own for them.
+- It deletes a marked folder when it starts, if VS Code installed it. A folder VS Code didn't install (for example, one unpacked by hand) stays marked and hidden.
+- It deletes leftover profile folders when its window starts. Recent versions leave their own `builtin` folder alone. Personas has no cleanup of its own for them.
 
 If two VS Code installations share one extensions folder, one can mark versions that the other still uses. See [VS Code's startup cleanup](spikes/findings.md#vs-codes-startup-cleanup-vs-code-11010-and-11511-checked-2026-12-24) for details.
 

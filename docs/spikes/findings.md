@@ -597,9 +597,10 @@ except for `builtin/`:
 - `src/vs/code/electron-utility/sharedProcess/contrib/userDataProfilesCleaner.ts`: calls
   `cleanUp()` once, 10 seconds after the shared process starts.
 - `src/vs/platform/extensionManagement/node/extensionsWatcher.ts`: when VS Code's extension
-  service starts, and again whenever a running VS Code removes a version from its last profile,
-  collects every `id@version` listed by any profile and marks every installed version not in that
-  set for removal in `.obsolete`.
+  service starts, collects every `id@version` listed by any profile and marks every installed
+  version not in that set for removal in `.obsolete`. Whenever a running VS Code removes a version
+  from its last profile, it marks that version. The key has no platform part, so a
+  platform-specific folder and a universal folder of the same version count as one.
 - `src/vs/platform/extensionManagement/node/extensionManagementService.ts`,
   `deleteExtensionsMarkedForRemoval`: deletes marked folders later, but only those carrying VS
   Code's `installedTimestamp` install metadata. In the probe, 0.0.0 was copied from an installed
@@ -629,7 +630,6 @@ except for `builtin/`:
   the Agents window profile lives at `builtin/agents`.
 
 **Not verified:** deleting a profile from the Profiles editor in a running window; the
-`CachedProfilesData` folder; profile locations outside the profiles home; whether
-platform-specific folders (for example `-win32-x64`) and universal folders of the same version
-share one key; marked folders without `installedTimestamp` (source only); the registry rewrite in
-`cleanUp()`; Windows and macOS (the cleanup code is platform-neutral in source).
+`CachedProfilesData` folder; profile locations outside the profiles home; marked folders without
+`installedTimestamp` (source only); the registry rewrite in `cleanUp()`; Windows and macOS (the
+cleanup code is platform-neutral in source).
