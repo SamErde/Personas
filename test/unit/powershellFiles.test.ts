@@ -89,12 +89,35 @@ it.skipIf(!symlinksAvailable)('deletes only a link when a recoverable link-aware
   expect((await fs.lstat(path.join(root,'trash-link'))).isSymbolicLink()).toBe(true);
 });
 
-it.skipIf(!symlinksAvailable || process.platform === 'win32')('reports an unreadable linked target without losing the link destination', async () => {
+it.skipIf(!symlinksAvailable)('reports a linked profile whose target is denied for reading as inaccessible', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
+  const target=path.join(root,'private.ps1'), file=path.join(root,'profile.ps1');
+  await fs.writeFile(target,'private'); await fs.symlink(target,file);
+  const location: ProfileLocation = {id:'denied-link',edition:'PowerShell 7',scope:'Current User',host:'Console',path:file,readOnly:false};
+  const resolved = await fs.realpath(target);
+  const access = vi.spyOn(fs, 'access').mockImplementation(async requested => {
+    if (requested === file || requested === resolved) throw Object.assign(new Error('access denied'), {code:'EACCES'});
+  });
+  try {
+    const row=await inspectProfile(location);
+    expect(row.state).toBe('inaccessible');
+    expect(row.target).toBe(resolved);
+    expect(row.detail).toContain('access denied');
+  } finally { access.mockRestore(); }
+});
+
+it.skipIf(!symlinksAvailable || process.platform === 'win32')('reports an unreadable linked target without losing the link destination', async (ctx) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'personas-profile-')); roots.push(root);
   const target=path.join(root,'private.ps1'), file=path.join(root,'profile.ps1');
   await fs.writeFile(target,'private'); await fs.symlink(target,file);
   const location: ProfileLocation = {id:'private',edition:'PowerShell 7',scope:'Current User',host:'Console',path:file,readOnly:false};
   await fs.chmod(target,0);
+  // A process that bypasses file read permission (root by default, through CAP_DAC_OVERRIDE or
+  // CAP_DAC_READ_SEARCH) can still read a mode-0 file, so chmod 0 can't make the read fail there.
+  // The mocked test above covers the same branch everywhere.
+  const stillReadable = await fs.access(target, fs.constants.R_OK).then(() => true, () => false);
+  if (stillReadable) await fs.chmod(target,0o600);
+  ctx.skip(stillReadable, 'file mode bits do not restrict this process (for example, running as root)');
   try {
     const row=await inspectProfile(location);
     expect(row.state).toBe('inaccessible');
