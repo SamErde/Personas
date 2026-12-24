@@ -15,6 +15,9 @@
 // Exit codes: 0 all checks passed; 1 a check failed or setup failed; 2 not Linux.
 // Besides the sandbox and the cache, VS Code itself may create `~/.vscode/argv.json`,
 // `~/.vscode/cli/` and `~/.cache/Microsoft/` if they're missing.
+/* eslint-disable security/detect-non-literal-fs-filename --
+   Every path below is inside this run's mkdtemp sandbox, the repo's hello-ext fixture, or a temp
+   copy of it; none comes from outside input. */
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
