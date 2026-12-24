@@ -263,7 +263,7 @@ async function hasGitEntryAbove(folder: string): Promise<boolean> {
 
 /**
  * Reads Git configuration through the `git` CLI and never writes it. Built for the Git
- * Configuration view, and meant to serve a later Git identity audit too.
+ * Configuration view.
  */
 export class GitConfigService {
   private readonly home: string;
