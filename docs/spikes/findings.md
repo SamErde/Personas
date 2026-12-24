@@ -17,6 +17,7 @@ with the VS Code version and method.
 - Install sources in `metadata.source`: [Install sources](#install-sources).
 - Opening Settings with a query: [Opening Settings](#opening-settings-from-an-extension).
 - View sizing, title bar actions, the `...` menu, and webview clipping: [Home view layout](#home-view-layout-vs-code-main-8cfcc55-checked-2026-11-26).
+- What VS Code removes by itself at startup (stale profile folders, extension versions no profile lists): [VS Code's startup cleanup](#vs-codes-startup-cleanup-vs-code-11010-and-11511-checked-2026-12-24).
 
 **About the older sections.** Spikes A–C were written against the v1 implementation plan, now
 removed. Their "Task N" references point to tasks in that plan
@@ -139,7 +140,7 @@ Confirmed. All versions live as `<publisher.name>-<version>[-<platform>]` folder
 }
 ```
 
-New observation (not previously documented): after the Step 2 uninstall (below), `ms-vscode.hexeditor-1.11.1` appeared as a new `.obsolete` entry, and the folder itself was still present on disk (67 folders, up from 66). This confirms `.obsolete` is VS Code's own deferred-deletion marker — `--uninstall-extension` marks a folder obsolete immediately but the physical folder is swept later (on next full GUI session's extension GC), not synchronously by the CLI. Parsers/orphan logic (fact 7) should keep excluding `.obsolete`-marked folders from "orphan" regardless of whether they were marked by GUI or CLI action.
+New observation (not previously documented): after the Step 2 uninstall (below), `ms-vscode.hexeditor-1.11.1` appeared as a new `.obsolete` entry, and the folder itself was still present on disk (67 folders, up from 66). This confirms `.obsolete` is VS Code's own deferred-deletion marker — `--uninstall-extension` marks a folder obsolete immediately but the physical folder is swept later (on next full GUI session's extension GC), not synchronously by the CLI. ([VS Code's startup cleanup](#vs-codes-startup-cleanup-vs-code-11010-and-11511-checked-2026-12-24) later observed the timing in a probe: deleted at the same window start or a later one.) Parsers/orphan logic (fact 7) should keep excluding `.obsolete`-marked folders from "orphan" regardless of whether they were marked by GUI or CLI action.
 
 ### Fact 7 — orphan definition
 
@@ -551,3 +552,84 @@ that value, like any other unlabelled value, is shown as Other (`SOURCE_LABELS` 
 - `workbench.action.openGlobalSettings` with `{ query }` follows the JSON preference. It opens
   `settings.json`, which loses the filter, and its argument sanitizer strips `jsonEditor`. Don't use
   it for filtered settings links (see `src/panel/settingsActions.ts`).
+
+# VS Code's startup cleanup (VS Code 1.101.0 and 1.151.1, checked 2026-12-24)
+
+**Why it matters:** these results closed the two deferred cleanup items in
+[#164](https://github.com/SamErde/Personas/issues/164). VS Code already removes stale profile
+folders and extension versions that no profile lists, so Personas doesn't add its own cleanup for
+them.
+Personas doesn't remove older versions that a profile still lists either: doing so would break
+that profile, and which version a profile runs is up to VS Code's own update flow.
+
+**Method:** `docs/spikes/probes/vscode-startup-cleanup.mjs`, on Linux x64 under `xvfb-run`, with
+disposable `--user-data-dir` and `--extensions-dir` folders. Setup, through the real `code` CLI
+plus hand edits:
+
+- Profiles A (`aaa`) and B (`bbb`) in the registry.
+- The `hello-ext` fixture packed as 0.0.1, 0.0.2 and 0.0.3. A installs 0.0.1. B installs 0.0.2.
+  Default installs 0.0.2 and then 0.0.3, so A's 0.0.1 is an older version that a profile still
+  lists.
+- A version folder 0.0.0 that no extension list names.
+- Unregistered profile folders `profiles/stale1/` and `profiles/builtin/staleagent/`, each with a
+  `settings.json`.
+- With VS Code closed, B removed from the registry only, leaving its folder and its extension
+  list, the only one naming 0.0.2.
+
+The desktop window then started twice, 45 seconds each. Both versions gave the same result,
+except for `builtin/`:
+
+| State | After start #1 | After start #2 |
+| --- | --- | --- |
+| `bbb` (B, deleted by hand) and `stale1` | Deleted | — |
+| `builtin/staleagent` | Kept on 1.151.1; deleted on 1.101.0 | Kept on 1.151.1 |
+| 0.0.0 (no list names it) and 0.0.2 (only B's list named it) | Added to `.obsolete` with the folders still on disk; in one of four 1.151.1 runs, already deleted | Folders deleted; `.obsolete` empty or absent |
+| 0.0.1 (listed by A while Default runs 0.0.3) and 0.0.3 | Kept | Kept |
+
+**Source**, read at tags
+[1.101.0](https://github.com/microsoft/vscode/tree/1.101.0) and
+[1.151.1](https://github.com/microsoft/vscode/tree/1.151.1):
+
+- `src/vs/platform/userDataProfile/common/userDataProfile.ts`, `cleanUp()`: deletes every folder
+  under the profiles home that no registered profile uses. At 1.151.1 it skips the folder named
+  `builtin`; at 1.101.0 it skips nothing. At 1.151.1 it also saves the profile registry again
+  without entries that have no `name` or `location` (not exercised by the probe).
+- `src/vs/code/electron-utility/sharedProcess/contrib/userDataProfilesCleaner.ts`: calls
+  `cleanUp()` once, 10 seconds after the shared process starts.
+- `src/vs/platform/extensionManagement/node/extensionsWatcher.ts`: when VS Code's extension
+  service starts, collects every `id@version` listed by any profile and marks every installed
+  version not in that set for removal in `.obsolete`. Whenever a running VS Code removes a version
+  from its last profile, it marks that version. The key has no platform part, so a
+  platform-specific folder and a universal folder of the same version count as one.
+- `src/vs/platform/extensionManagement/node/extensionManagementService.ts`,
+  `deleteExtensionsMarkedForRemoval`: deletes marked folders later, but only those carrying VS
+  Code's `installedTimestamp` install metadata. In the probe, 0.0.0 was copied from an installed
+  folder, so it had that metadata.
+
+**What this means for Personas**
+
+- Marking: VS Code marks a version obsolete as soon as its last profile drops it, from the window
+  or the CLI (Fact 6). Changes made while VS Code was closed are caught at the next window start.
+  A CLI command can start the same check, but not reliably: on 1.151.1 one
+  `code --install-extension --force` run marked an unlisted version and a repeat run didn't, and
+  `--list-extensions` never did. Personas already hides obsolete folders, and orphan review lists
+  only folders that aren't marked yet.
+- Deleting: marked folders are deleted at a window start, usually a later one; in one of four
+  1.151.1 runs the same start marked and deleted them. Only folders VS Code installed are deleted.
+  A folder without that metadata (for example, unpacked by hand) stays marked and hidden (source
+  only). Profile folders are deleted about 10 seconds
+  after the window starts. Neither deletion ran from the CLI in two checks on 1.151.1, which matches
+  the source.
+- From the source, not tested: "listed by any profile" means the profiles of that one user data
+  folder. If two user data folders share an extensions folder, one can mark versions the other still
+  uses. The most common way is `code --user-data-dir <folder>` without `--extensions-dir`, which
+  shares the main install's extensions folder (Spike C); a custom `--extensions-dir`, or portable and
+  installed copies pointed at the same folder, also do it. Default's list lives in the extensions folder itself, so only versions listed solely by
+  other profiles are at risk.
+- Personas doesn't touch leftover folders under `profiles/builtin/`. VS Code owns that folder;
+  the Agents window profile lives at `builtin/agents`.
+
+**Not verified:** deleting a profile from the Profiles editor in a running window; the
+`CachedProfilesData` folder; profile locations outside the profiles home; marked folders without
+`installedTimestamp` (source only); the registry rewrite in `cleanUp()`; Windows and macOS (the
+cleanup code is platform-neutral in source).

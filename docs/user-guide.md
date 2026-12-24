@@ -124,7 +124,14 @@ An extension is **orphaned** when it's still on disk but no profile includes it,
 - Select **Review N orphaned…**, or **Review…** in the VS Code Profiles view. The list shows each orphaned extension's version folders, their sizes and last-modified dates. It excludes folders VS Code has marked as obsolete.
 - Select the folders you want to remove. After you confirm, Personas checks again and moves only the selected folders it can still verify as orphaned to the Trash or Recycle Bin. A warning lists any folders skipped or left behind.
 
-An older version folder of an extension that some profile still uses is not an orphan, so it isn't listed or removed here. Pruning old versions is planned ([#164](https://github.com/SamErde/Personas/issues/164)).
+An older version folder of an extension that some profile still uses is not an orphan, so it isn't listed or removed here. VS Code handles old versions and leftover profile folders itself:
+
+- It keeps a version while any profile lists it.
+- When the last profile drops a version, VS Code marks it obsolete and Personas stops showing it. If that happened while VS Code was closed, VS Code marks it the next time it starts.
+- It deletes a marked folder when it starts, if VS Code installed it. A folder VS Code didn't install (for example, one unpacked by hand) stays marked and hidden.
+- It deletes leftover profile folders when its window starts. Recent versions leave their own `builtin` folder alone. Personas has no cleanup of its own for them.
+
+If two VS Code installations share one extensions folder, one can mark versions that the other still uses. See [VS Code's startup cleanup](spikes/findings.md#vs-codes-startup-cleanup-vs-code-11010-and-11511-checked-2026-12-24) for details.
 
 Personas stops reporting orphans if the profile registry disappears or becomes unreadable. It does the same if it can't read a profile's extension list or VS Code's record of obsolete versions. If Personas has to skip malformed profile or extension entries, it shows the entries it can read and withholds cleanup and experimental changes.
 
@@ -233,6 +240,6 @@ The design decisions behind this are recorded as [architecture decision records]
 - **"Personas can't manage profiles in this environment."** Personas manages only the local desktop VS Code install it runs in. VS Code Profiles and the Extension Matrix are unavailable in remote windows and VS Code for the Web.
 - **A cell shows `?`.** That profile's extension list couldn't be read. Check the warnings in the VS Code Profiles view, then select **Refresh**.
 - **"Running in a development host — Personas manages the install it runs in; run from an installed build."** You're running Personas from source with F5. Install the packaged VSIX instead (see the [build guide](local-build-test-and-release.md)).
-- **An extension shows its ID instead of its name.** Some extensions use a translated display name, which Personas doesn't look up yet.
+- **An extension shows its ID instead of its name.** Personas couldn't find a display name for it, either in its `package.json` or in its translation files (`package.nls.json` and the file for your display language).
 - **The Git Configuration view says Git wasn't found.** Install Git, add it to your `PATH`, or set VS Code's `git.path` setting.
 - **A PowerShell location is unresolved.** Select **Refresh PowerShell Profiles** to retry all failed probes, or **Run … to resolve** to retry one. If runtime discovery is off, either enable it or review the Windows registry disagreement described under [PowerShell Profiles](#powershell-profiles).
