@@ -75,23 +75,6 @@ export function isFsPathContained(parent: string, child: string, platform?: Plat
 }
 
 /**
- * The binding key for a Git repository root (Git identity spec, RepoPersonaBinding.repoRoot):
- * the absolute real path, so symlinks and alternate openings of one checkout share a key, then
- * fsPathKey's separator, trailing-separator and case normalization. Pass fs.promises.realpath as
- * `realpath`. A relative path is rejected rather than resolved against the process cwd.
- */
-export async function normalizeRepoRoot(
-  repoRoot: string,
-  platform: Platform,
-  realpath: (p: string) => Promise<string>,
-): Promise<string> {
-  if (!pathFor(platform).isAbsolute(repoRoot)) {
-    throw new Error(`Repository root must be an absolute path: ${repoRoot}`);
-  }
-  return fsPathKey(await realpath(repoRoot), platform);
-}
-
-/**
  * A file-system watcher target: a directory plus a glob relative to it. Recursive watching only
  * happens when the pattern asks for it, so targets name the files they care about.
  */
