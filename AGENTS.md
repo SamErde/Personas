@@ -6,7 +6,7 @@ VS Code extension that shows and manages a developer's personas from one sidebar
 - the **Extension Matrix** (extensions × profiles, cross-profile install/uninstall via the
   `code` CLI, orphaned-extension cleanup, a Current workspace column);
 - three sidebar views: **VS Code Profiles**, **PowerShell Profiles** (create/open/trash profile
-  scripts), and **Git Configuration** (read-only; stage 1 of Git personas).
+  scripts), and **Git Configuration** (read-only).
 
 User-facing docs are `README.md` (also the Marketplace page) and `docs/user-guide.md`; planned
 work is in `docs/roadmap.md` and its tracking issues. (The extension was renamed from "Profile
@@ -68,7 +68,8 @@ Extension Manager"; earliest working name "Visex". See `docs/history.md`.)
 
 - `docs/adr/` — architecture decisions (read the ones touching your area).
 - `docs/spikes/findings.md` — verified VS Code state-file / CLI / workbench facts.
-- `docs/design/` — the v1 design spec and the Git identity personas design.
+- `docs/design/` — the v1 design spec and the Git identity personas design (withdrawn except
+  for the read-only Git Configuration view).
 - `docs/history.md` — development history, renamed identifiers, and permalinks to removed docs.
 - `docs/local-build-test-and-release.md` — sandbox testing, manual scenarios, release recovery.
 
