@@ -14,8 +14,10 @@
 >   (`docs/spikes/findings.md`, Spike B).
 >
 > The current state lives in the code, `CLAUDE.md`, `docs/user-guide.md`, the ADRs in `docs/adr/`,
-> and `docs/spikes/findings.md`. Remaining deferred v1 cleanup items (stale profile folders and
-> old extension versions) are tracked in [#164](https://github.com/SamErde/Personas/issues/164).
+> and `docs/spikes/findings.md`. The deferred v1 cleanup items (stale profile folders and old
+> extension versions) were closed in [#164](https://github.com/SamErde/Personas/issues/164): VS Code
+> removes stale profile folders and unlisted versions on its own, and Personas leaves older versions
+> that a profile still lists alone (`docs/spikes/findings.md`, VS Code's startup cleanup).
 > Extension sets, baselines, synchronization between profiles, and the Differences view were
 > later closed as not planned in [#165](https://github.com/SamErde/Personas/issues/165).
 > Creating, deleting, and renaming VS Code profiles from Personas was later dropped from the
